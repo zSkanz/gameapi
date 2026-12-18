@@ -357,13 +357,15 @@ export function CollapsibleCard({
   icon,
   actions,
   children,
+  defaultOpen = false,
 }: {
   title: ReactNode;
   icon?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const bodyId = useId();
   return (
     <div className="card">

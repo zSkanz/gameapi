@@ -26,6 +26,7 @@ describe('migrations', () => {
       'modules/stock/sql/016_stock_ledger_key_id_idx.sql',
       'modules/serial/sql/017_serial_ledger_key_id_idx.sql',
       'core/db/sql/018_panel_access.sql',
+      'modules/panel/sql/019_game_webhook_route.sql',
     ]);
   });
 

@@ -145,6 +145,31 @@ export interface Described {
   tab: string | null;
 }
 
+/**
+ * The Discord channels a game can split its log into. Each action belongs to exactly one; a
+ * channel with no route of its own goes to the main webhook.
+ */
+export const WEBHOOK_CHANNELS = [
+  { channel: 'stock', label: 'Stock', description: 'Stock keys: create, set, adjust, delete, purge.' },
+  { channel: 'serial', label: 'Serials', description: 'Serial issuers and numbers handed out by hand.' },
+  { channel: 'groups', label: 'Groups', description: 'Guilds and clans: members, roles, treasury, inventory.' },
+  { channel: 'rap', label: 'RAP', description: 'Recorded sales and manual RAP corrections.' },
+  { channel: 'keys', label: 'API keys', description: 'Game and project keys created, edited or revoked.' },
+  { channel: 'access', label: 'People and roles', description: 'People added or removed, role changes, project settings.' },
+  { channel: 'config', label: 'Live config', description: 'Config versions published or staged.' },
+  { channel: 'funnels', label: 'Funnels', description: 'Funnels renamed, deleted or purged.' },
+  { channel: 'roblox', label: 'Roblox', description: 'Roblox connection and messages sent to live servers.' },
+  { channel: 'game', label: 'Game and webhook', description: 'The game itself, this webhook, and anything else.' },
+] as const;
+export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number]['channel'];
+export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [WebhookChannel, ...WebhookChannel[]];
+
+const CHANNEL_OF: Record<string, WebhookChannel> = {
+  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', 'API keys': 'keys', Access: 'access', Project: 'access',
+  Config: 'config', Funnels: 'funnels', Roblox: 'roblox',
+};
+export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
+
 export const COLOUR = {
   create: 0x2ecc71,
   edit: 0x5865f2,
@@ -472,6 +497,12 @@ export function describeAction(ctx: ActionContext): Described | null {
   if (r.endsWith('/games/:gameId/restore')) {
     return D({ emoji: '♻️', title: 'Game restored', category: 'Game', colour: COLOUR.create, text: `restored this game` });
   }
+  if (r.endsWith('/webhook/routes/:channel/test')) return null; // sends its own message
+  if (r.endsWith('/webhook/routes/:channel')) {
+    const label = WEBHOOK_CHANNELS.find((c) => c.channel === ctx.params.channel)?.label ?? line(ctx.params.channel);
+    const what = m === 'DELETE' ? 'now goes to the main webhook' : b.muted === true ? 'is now muted' : 'now has its own channel';
+    return D({ emoji: '🔀', title: 'Webhook routing changed', category: 'Discord log', tab: 'webhook', colour: COLOUR.edit, text: `changed where **${label}** messages go: ${what}`, fields: [f('Messages', label), f('Now', m === 'DELETE' ? 'Main webhook' : b.muted === true ? 'Muted' : 'Own channel')] });
+  }
   if (r.endsWith('/webhook/test')) {
     return D({ emoji: '🔔', title: 'Webhook test', category: 'Discord log', tab: 'webhook', colour: COLOUR.edit, text: 'sent a test message — the webhook is connected' });
   }
@@ -563,6 +594,64 @@ export interface WebhookRow {
   gameName?: string;
   projectId?: string;
   projectName?: string;
+  /** Set when this is a per-channel route rather than the main webhook: health goes to that row. */
+  channel?: WebhookChannel;
+}
+
+/**
+ * Where a game's message for `channel` goes: its own route, nowhere (muted), or the main
+ * webhook. One query, so routing costs nothing extra per action.
+ */
+export async function resolveWebhook(pg: Pool, gameId: string, channel: WebhookChannel): Promise<WebhookRow | null> {
+  const r = await pg.query(
+    `SELECT g.game_id, g.name AS game_name, g.project_id, p.name AS project_name,
+            w.url AS main_url, w.enabled AS main_enabled, r.url AS route_url, r.muted
+       FROM game g JOIN project p ON p.project_id = g.project_id
+       LEFT JOIN game_webhook w ON w.game_id = g.game_id
+       LEFT JOIN game_webhook_route r ON r.game_id = g.game_id AND r.channel = $2
+      WHERE g.game_id = $1`,
+    [gameId, channel],
+  );
+  return pickTarget(r.rows[0], channel);
+}
+
+function pickTarget(row: Record<string, unknown> | undefined, channel: WebhookChannel): WebhookRow | null {
+  if (!row) return null;
+  const base = {
+    gameId: row.game_id as string,
+    gameName: row.game_name as string,
+    projectId: row.project_id as string,
+    projectName: row.project_name as string,
+    enabled: true,
+  };
+  if (row.muted === true) return null;
+  if (typeof row.route_url === 'string') return { ...base, url: row.route_url, channel };
+  if (typeof row.main_url === 'string' && row.main_enabled === true) return { ...base, url: row.main_url };
+  return null;
+}
+
+/** Project-wide events: the target for `channel` in every live game of the project, once per URL. */
+export async function resolveProjectWebhooks(pg: Pool, projectId: string, channel: WebhookChannel): Promise<WebhookRow[]> {
+  const r = await pg.query(
+    `SELECT g.game_id, g.name AS game_name, g.project_id, p.name AS project_name,
+            w.url AS main_url, w.enabled AS main_enabled, r.url AS route_url, r.muted
+       FROM game g JOIN project p ON p.project_id = g.project_id
+       LEFT JOIN game_webhook w ON w.game_id = g.game_id
+       LEFT JOIN game_webhook_route r ON r.game_id = g.game_id AND r.channel = $2
+      WHERE g.project_id = $1 AND g.deleted_at IS NULL
+      ORDER BY g.game_id`,
+    [projectId, channel],
+  );
+  const seen = new Set<string>();
+  const out: WebhookRow[] = [];
+  for (const row of r.rows) {
+    const t = pickTarget(row, channel);
+    if (t && !seen.has(t.url)) {
+      seen.add(t.url);
+      out.push(t);
+    }
+  }
+  return out;
 }
 
 const HOOK_SELECT = `SELECT w.game_id, w.url, w.enabled, g.name AS game_name, g.project_id, p.name AS project_name
@@ -697,13 +786,14 @@ export async function deliver(pg: Pool, log: FastifyBaseLogger, row: WebhookRow,
   }
 
   if (error) log.warn({ gameId: row.gameId, status, error }, 'webhook delivery failed');
+  const health = `last_status = $2, last_error = $3, last_attempt_at = now(),
+         last_ok_at = CASE WHEN $3::text IS NULL THEN now() ELSE last_ok_at END`;
   await pg
     .query(
-      `UPDATE game_webhook SET
-         last_status = $2, last_error = $3, last_attempt_at = now(),
-         last_ok_at = CASE WHEN $3::text IS NULL THEN now() ELSE last_ok_at END
-       WHERE game_id = $1`,
-      [row.gameId, status || null, error],
+      row.channel
+        ? `UPDATE game_webhook_route SET ${health} WHERE game_id = $1 AND channel = $4`
+        : `UPDATE game_webhook SET ${health} WHERE game_id = $1`,
+      row.channel ? [row.gameId, status || null, error, row.channel] : [row.gameId, status || null, error],
     )
     .catch(() => {
       /* health bookkeeping must not become the thing that breaks */

@@ -5,7 +5,20 @@ import { ok } from '../../core/http/envelope';
 
 import { Errors } from '../../core/errors/app-error';
 import { GameParams, parseBody } from './panel.schemas';
-import { assertSafeWebhookUrl, deliver, describeAction, findProjectWebhooks, findWebhook, maskWebhookUrl, type WebhookRow } from './webhook';
+import {
+  assertSafeWebhookUrl,
+  channelOf,
+  COLOUR,
+  deliver,
+  describeAction,
+  findWebhook,
+  maskWebhookUrl,
+  resolveProjectWebhooks,
+  resolveWebhook,
+  WEBHOOK_CHANNEL_IDS,
+  WEBHOOK_CHANNELS,
+  type WebhookRow,
+} from './webhook';
 
 const SetWebhookBody = z
   .object({ url: z.string().min(1).max(500), enabled: z.boolean().default(true) })
@@ -27,6 +40,21 @@ function view(row: Record<string, unknown> | undefined) {
 }
 
 const COLS = `game_id, url, enabled, last_status, last_error, last_ok_at, last_attempt_at, created_by, updated_at`;
+const ROUTE_COLS = `channel, url, muted, last_status, last_error, last_ok_at, last_attempt_at, updated_at`;
+
+/** A channel route, with the URL masked like the main one. */
+function routeView(row: Record<string, unknown>) {
+  return {
+    channel: row.channel as string,
+    mode: row.muted ? ('muted' as const) : ('own' as const),
+    url: row.url ? maskWebhookUrl(row.url as string) : null,
+    lastStatus: row.last_status === null ? null : Number(row.last_status),
+    lastError: (row.last_error as string | null) ?? null,
+    lastOkAt: row.last_ok_at ? (row.last_ok_at as Date).toISOString() : null,
+    lastAttemptAt: row.last_attempt_at ? (row.last_attempt_at as Date).toISOString() : null,
+    updatedAt: (row.updated_at as Date).toISOString(),
+  };
+}
 
 export function registerPanelWebhookRoutes(app: FastifyInstance): void {
   const owner = (what: string) => ({
@@ -37,7 +65,67 @@ export function registerPanelWebhookRoutes(app: FastifyInstance): void {
   app.get('/games/:gameId/webhook', { config: { session: true }, preHandler: [panelGame('games:read')] }, async (req) => {
     const { gameId } = GameParams.parse(req.params);
     const r = await app.pg.query(`SELECT ${COLS} FROM game_webhook WHERE game_id = $1`, [gameId]);
-    return ok({ gameId, webhook: view(r.rows[0]) }, req.id);
+    return ok({ gameId, webhook: view(r.rows[0]), routes: await routesOf(gameId), channels: WEBHOOK_CHANNELS }, req.id);
+  });
+
+  async function routesOf(gameId: string) {
+    const r = await app.pg.query(`SELECT ${ROUTE_COLS} FROM game_webhook_route WHERE game_id = $1 ORDER BY channel`, [gameId]);
+    return r.rows.map(routeView);
+  }
+
+  // ---- per-channel routing (optional) ----
+  const ChannelParams = GameParams.extend({ channel: z.enum(WEBHOOK_CHANNEL_IDS) });
+  const SetRouteBody = z
+    .object({ url: z.string().min(1).max(500).optional(), muted: z.boolean().default(false) })
+    .strict()
+    .refine((b) => b.muted || !!b.url, { message: 'Give a webhook URL, or set muted.' });
+
+  app.put('/games/:gameId/webhook/routes/:channel', owner('change'), async (req) => {
+    const { gameId, channel } = ChannelParams.parse(req.params);
+    const { url, muted } = parseBody(SetRouteBody, req.body);
+    if (url && !muted) await assertSafeWebhookUrl(url);
+    const r = await app.pg.query(
+      `INSERT INTO game_webhook_route (game_id, channel, url, muted, created_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (game_id, channel) DO UPDATE
+         SET url = EXCLUDED.url, muted = EXCLUDED.muted, updated_at = now(),
+             last_status = NULL, last_error = NULL, last_attempt_at = NULL
+       RETURNING ${ROUTE_COLS}`,
+      [gameId, channel, muted ? null : url, muted, `panel:${req.panel!.userId}`],
+    );
+    return ok({ gameId, route: routeView(r.rows[0]) }, req.id);
+  });
+
+  app.delete('/games/:gameId/webhook/routes/:channel', owner('change'), async (req) => {
+    const { gameId, channel } = ChannelParams.parse(req.params);
+    const r = await app.pg.query(`DELETE FROM game_webhook_route WHERE game_id = $1 AND channel = $2`, [gameId, channel]);
+    if (r.rowCount === 0) throw Errors.notFound('That channel already goes to the main webhook.');
+    return ok({ gameId, channel, removed: true }, req.id);
+  });
+
+  app.post('/games/:gameId/webhook/routes/:channel/test', owner('test'), async (req) => {
+    const { gameId, channel } = ChannelParams.parse(req.params);
+    const hook = await resolveWebhook(app.pg, gameId, channel);
+    if (!hook) throw Errors.notFound('That channel is muted, and there is no webhook to send to.');
+    const label = WEBHOOK_CHANNELS.find((c) => c.channel === channel)!.label;
+    await deliver(app.pg, app.log, hook, {
+      username: req.panel!.username,
+      role: req.panel!.role,
+      gameId,
+      action: {
+        emoji: '🔔', title: `Test: ${label}`, category: 'Discord log', tab: 'webhook', colour: COLOUR.edit,
+        text: `sent a test — **${label}** messages arrive in this channel`, fields: [],
+      },
+      ip: req.ip,
+      requestId: req.id,
+      panelOrigin: app.config.env.PANEL_ORIGIN,
+    });
+    const table = hook.channel ? 'game_webhook_route' : 'game_webhook';
+    const h = await app.pg.query(
+      `SELECT last_error FROM ${table} WHERE game_id = $1${hook.channel ? ' AND channel = $2' : ''}`,
+      hook.channel ? [gameId, channel] : [gameId],
+    );
+    return ok({ gameId, channel, delivered: h.rows[0]?.last_error === null, target: hook.channel ? 'own' : 'main' }, req.id);
   });
 
   app.put('/games/:gameId/webhook', owner('change'), async (req) => {
@@ -122,7 +210,7 @@ export function registerWebhookNotifier(scope: FastifyInstance): void {
     const routeUrl = req.routeOptions.url ?? '';
     // Their bodies hold passwords, and they are not game-scoped anyway.
     if (routeUrl.includes('/auth/')) return;
-    if (routeUrl.endsWith('/webhook/test')) return; // the test route sends its own message
+    if (routeUrl.endsWith('/test') && routeUrl.includes('/webhook')) return; // test routes send their own message
 
     const params = (req.params ?? {}) as Record<string, string | undefined>;
     const gameId = params.gameId;
@@ -137,11 +225,6 @@ export function registerWebhookNotifier(scope: FastifyInstance): void {
     // must not pin a connection. Errors are handled inside deliver().
     void (async () => {
       try {
-        const hooks: WebhookRow[] = gameId
-          ? [await findWebhook(scope.pg, gameId)].filter((h): h is WebhookRow => h !== null)
-          : await findProjectWebhooks(scope.pg, projectId!);
-        if (hooks.length === 0) return;
-
         let result: Record<string, unknown> | undefined;
         try {
           const parsed = raw ? (JSON.parse(raw) as { data?: unknown }) : undefined;
@@ -162,6 +245,12 @@ export function registerWebhookNotifier(scope: FastifyInstance): void {
 
         const action = describeAction({ method: req.method, routeUrl, params, body: req.body, result, group });
         if (!action) return;
+        // Each kind of action can have its own Discord channel; otherwise the main webhook.
+        const channel = channelOf(action.category);
+        const hooks: WebhookRow[] = gameId
+          ? [await resolveWebhook(scope.pg, gameId, channel)].filter((h): h is WebhookRow => h !== null)
+          : await resolveProjectWebhooks(scope.pg, projectId!, channel);
+        if (hooks.length === 0) return;
         for (const hook of hooks) {
           await deliver(scope.pg, scope.log, hook, {
             username: req.panel!.username,

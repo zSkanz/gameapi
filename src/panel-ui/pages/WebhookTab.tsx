@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Bell, BellOff, Send, Trash2 } from 'lucide-react';
-import { api, errorMessage } from '../api';
+import { Bell, BellOff, Link2, Send, Split, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { api, errorMessage, type WebhookChannelInfo, type WebhookRoute } from '../api';
 import { useAsync } from '../useAsync';
-import { Alert, ConfirmModal, DeliveryBadge, ErrorState, LoadingState, Spinner, TimeCell, useToast } from '../ui';
+import { Alert, CollapsibleCard, ConfirmModal, DeliveryBadge, ErrorState, FormDialog, IconBtn, LoadingState, Spinner, TimeCell, useSubmit, useToast } from '../ui';
 import type { GameContext } from './GameDetail';
 
 /**
@@ -79,7 +79,7 @@ export function WebhookTab() {
   return (
     <div className="stack">
       <Alert kind="info">
-        Posts to Discord whenever <strong>a person</strong> changes something here — stock, serials, API keys, this
+        Posts to Discord whenever <strong>a person</strong> changes something here: stock, serials, groups, RAP, API keys, people and roles, configs and this
         game. Actions your games take through the API are <strong>not</strong> logged: they are the ledger's job, and
         they would flood the channel.
       </Alert>
@@ -162,6 +162,15 @@ export function WebhookTab() {
         <Alert kind="info">Only an owner can change the webhook.</Alert>
       )}
 
+      <ChannelRouting
+        gameId={gameId}
+        canManage={canManage}
+        hasMain={!!current}
+        channels={hook.data?.channels ?? []}
+        routes={hook.data?.routes ?? []}
+        reload={hook.reload}
+      />
+
       {removing ? (
         <ConfirmModal
           title="Remove this webhook?"
@@ -183,3 +192,173 @@ export function WebhookTab() {
  * Delivery is fire-and-forget, so a broken webhook is otherwise invisible — the actions still
  * succeed and the messages just never arrive. This is the only place that says so.
  */
+
+/**
+ * Optional: send each kind of action to its own Discord channel, or mute it. A kind with no
+ * route goes to the main webhook above, so a game that never opens this behaves as before.
+ */
+function ChannelRouting({
+  gameId,
+  canManage,
+  hasMain,
+  channels,
+  routes,
+  reload,
+}: {
+  gameId: string;
+  canManage: boolean;
+  hasMain: boolean;
+  channels: WebhookChannelInfo[];
+  routes: WebhookRoute[];
+  reload: () => void;
+}) {
+  const toast = useToast();
+  const [editing, setEditing] = useState<WebhookChannelInfo | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const byChannel = new Map(routes.map((r) => [r.channel, r]));
+
+  async function run(channel: string, fn: () => Promise<unknown>, done: string) {
+    setBusy(channel);
+    try {
+      await fn();
+      toast.success(done);
+      reload();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function test(c: WebhookChannelInfo) {
+    setBusy(c.channel);
+    try {
+      const r = await api.testWebhookRoute(gameId, c.channel);
+      if (r.delivered) toast.success(`Test sent to ${r.target === 'own' ? 'its own channel' : 'the main webhook'}.`);
+      else toast.error(new Error('Discord did not accept it. Check the URL.'));
+      reload();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <CollapsibleCard
+      title={`Separate channels (advanced)${routes.length ? ` · ${routes.length} set` : ''}`}
+      icon={<Split size={15} />}
+      defaultOpen={routes.length > 0}
+    >
+      <div className="hint" style={{ marginTop: 0 }}>
+        Optional. Send each kind of action to its own Discord channel, for example stock in #stock-log and groups in
+        #guild-log, or mute a kind you do not want. Anything without its own channel goes to the main webhook
+        {hasMain ? '' : ' (none is set yet, so those are not sent)'}.
+      </div>
+      <div className="card">
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Messages</th>
+                <th>Goes to</th>
+                <th>Last delivery</th>
+                {canManage ? <th className="actions" /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {channels.map((c) => {
+                const r = byChannel.get(c.channel);
+                return (
+                  <tr key={c.channel}>
+                    <td>
+                      <div className="cell-strong">{c.label}</div>
+                      <div className="list-meta">{c.description}</div>
+                    </td>
+                    <td>
+                      {!r ? (
+                        <span className={`badge ${hasMain ? 'badge-muted' : 'badge-warn'}`}>{hasMain ? 'Main webhook' : 'Nowhere'}</span>
+                      ) : r.mode === 'muted' ? (
+                        <span className="badge badge-warn">Muted</span>
+                      ) : (
+                        <div>
+                          <span className="badge badge-admin">Own channel</span>
+                          <div className="list-meta mono">{r.url}</div>
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {r && r.mode === 'own' ? (
+                        <div className="row">
+                          <DeliveryBadge status={r} />
+                          {r.lastAttemptAt ? <TimeCell iso={r.lastAttemptAt} /> : null}
+                        </div>
+                      ) : (
+                        <span className="list-meta">—</span>
+                      )}
+                    </td>
+                    {canManage ? (
+                      <td className="actions">
+                        <div className="row" style={{ justifyContent: 'flex-end' }}>
+                          {busy === c.channel ? <Spinner size={13} /> : null}
+                          <IconBtn title="Use its own channel" onClick={() => setEditing(c)} disabled={!!busy}>
+                            <Link2 size={13} />
+                          </IconBtn>
+                          {r?.mode === 'muted' ? null : (
+                            <IconBtn title="Mute these messages" onClick={() => void run(c.channel, () => api.setWebhookRoute(gameId, c.channel, { muted: true }), `${c.label} messages muted.`)} disabled={!!busy}>
+                              <VolumeX size={13} />
+                            </IconBtn>
+                          )}
+                          {r ? (
+                            <IconBtn title="Send to the main webhook again" onClick={() => void run(c.channel, () => api.removeWebhookRoute(gameId, c.channel), `${c.label} messages go to the main webhook.`)} disabled={!!busy}>
+                              <Volume2 size={13} />
+                            </IconBtn>
+                          ) : null}
+                          {r?.mode === 'muted' || (!r && !hasMain) ? null : (
+                            <IconBtn title="Send a test" onClick={() => void test(c)} disabled={!!busy}>
+                              <Send size={13} />
+                            </IconBtn>
+                          )}
+                        </div>
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {editing ? (
+        <RouteDialog
+          gameId={gameId}
+          channel={editing}
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null);
+            reload();
+          }}
+        />
+      ) : null}
+    </CollapsibleCard>
+  );
+}
+
+function RouteDialog({ gameId, channel, onClose, onDone }: { gameId: string; channel: WebhookChannelInfo; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [url, setUrl] = useState('');
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.setWebhookRoute(gameId, channel.channel, { url: url.trim() });
+    toast.success(`${channel.label} messages now go to their own channel. Send a test to check it.`);
+    onDone();
+  });
+  return (
+    <FormDialog title={`${channel.label}: own channel`} submitLabel="Save" busy={busy} error={error} disabled={!url.trim()} onSubmit={submit} onClose={onClose}>
+      <div className="field">
+        <label className="label" htmlFor="route-url">Discord webhook URL for {channel.label}</label>
+        <input id="route-url" className="input mono" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://discord.com/api/webhooks/…" autoComplete="off" spellCheck={false} autoFocus />
+        <span className="hint">{channel.description} Stored write-only, like the main webhook.</span>
+      </div>
+    </FormDialog>
+  );
+}

@@ -251,12 +251,18 @@ export const api = {
 
   // ---- discord webhook ----
   getWebhook: (gameId: string, signal?: AbortSignal) =>
-    request<{ gameId: string; webhook: Webhook | null }>('GET', `${game(gameId)}/webhook`, {
+    request<{ gameId: string; webhook: Webhook | null; routes: WebhookRoute[]; channels: WebhookChannelInfo[] }>('GET', `${game(gameId)}/webhook`, {
       ...(signal ? { signal } : {}),
     }),
   setWebhook: (gameId: string, body: { url: string; enabled: boolean }) =>
     request<{ gameId: string; webhook: Webhook }>('PUT', `${game(gameId)}/webhook`, { body }),
   removeWebhook: (gameId: string) => request<{ removed: boolean }>('DELETE', `${game(gameId)}/webhook`),
+  setWebhookRoute: (gameId: string, channel: string, body: { url?: string; muted?: boolean }) =>
+    request<{ route: WebhookRoute }>('PUT', `${game(gameId)}/webhook/routes/${encodeURIComponent(channel)}`, { body }),
+  removeWebhookRoute: (gameId: string, channel: string) =>
+    request<{ removed: boolean }>('DELETE', `${game(gameId)}/webhook/routes/${encodeURIComponent(channel)}`),
+  testWebhookRoute: (gameId: string, channel: string) =>
+    request<{ delivered: boolean; target: 'own' | 'main' }>('POST', `${game(gameId)}/webhook/routes/${encodeURIComponent(channel)}/test`),
   testWebhook: (gameId: string) =>
     request<{ delivered: boolean; webhook: Webhook | null }>('POST', `${game(gameId)}/webhook/test`),
 
@@ -970,4 +976,21 @@ export interface RapSale {
   rapBefore: number | null;
   rapAfter: number;
   at: string;
+}
+
+export interface WebhookChannelInfo {
+  channel: string;
+  label: string;
+  description: string;
+}
+
+export interface WebhookRoute {
+  channel: string;
+  mode: 'own' | 'muted';
+  url: string | null;
+  lastStatus: number | null;
+  lastError: string | null;
+  lastOkAt: string | null;
+  lastAttemptAt: string | null;
+  updatedAt: string;
 }

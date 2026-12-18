@@ -287,5 +287,45 @@ describe.skipIf(!DB_URL)('admin panel', () => {
       await app.pg.query(`DELETE FROM game_webhook WHERE game_id = 'g1'`);
     }
   });
+
+  it('routes each kind of action to its own channel, mutes on request, and falls back to the main webhook', async () => {
+    await app.pg.query(
+      `INSERT INTO game_webhook (game_id, url, enabled, created_by) VALUES ('g2', 'https://93.184.216.34/main', true, 'test')
+       ON CONFLICT (game_id) DO UPDATE SET url = EXCLUDED.url, enabled = true`,
+    );
+    const set = (channel: string, body: unknown) => panel('PUT', `/games/g2/webhook/routes/${channel}`, { cookie: ownerCookie, body });
+    expect((await set('groups', { url: 'https://93.184.216.35/groups' })).status).toBe(200);
+    expect((await set('stock', { muted: true })).status).toBe(200);
+    expect((await set('rap', {})).status).toBe(400); // neither a URL nor muted
+    expect((await set('nope', { muted: true })).status).toBe(400);
+    // A member without games:manage cannot change routing.
+    expect((await panel('PUT', '/games/g2/webhook/routes/rap', { cookie: memberCookie, body: { muted: true } })).status).toBe(403);
+
+    const view = await panel('GET', '/games/g2/webhook', { cookie: ownerCookie });
+    expect(view.body.data.routes.map((r: { channel: string; mode: string }) => `${r.channel}:${r.mode}`).sort()).toEqual(['groups:own', 'stock:muted']);
+    expect(JSON.stringify(view.body.data)).not.toContain('93.184.216.35/groups'); // URLs stay masked
+
+    const sent: string[] = [];
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      sent.push(String(url));
+      return new Response(null, { status: 204 });
+    });
+    try {
+      await panel('POST', '/games/g2/stock', { cookie: ownerCookie, idem: idem(), body: { stockKey: 'muted-item', stock: 1, max: 1 } });
+      await panel('POST', '/games/g2/groups', { cookie: ownerCookie, idem: idem(), body: { kind: 'clan', name: 'Routed', leaderId: '77' } });
+      await panel('POST', '/games/g2/rap/routed-item/sales', { cookie: ownerCookie, idem: idem(), body: { price: 5 } });
+      await vi.waitFor(() => expect(sent.length).toBe(2), { timeout: 3000 });
+      expect(sent.sort()).toEqual(['https://93.184.216.34/main', 'https://93.184.216.35/groups']);
+
+      const t = await panel('POST', '/games/g2/webhook/routes/groups/test', { cookie: ownerCookie });
+      expect(t.body.data).toMatchObject({ delivered: true, target: 'own' });
+      expect((await panel('POST', '/games/g2/webhook/routes/stock/test', { cookie: ownerCookie })).status).toBe(404); // muted
+      expect((await panel('DELETE', '/games/g2/webhook/routes/stock', { cookie: ownerCookie })).status).toBe(200);
+    } finally {
+      spy.mockRestore();
+      await app.pg.query(`DELETE FROM game_webhook_route WHERE game_id = 'g2'`);
+      await app.pg.query(`DELETE FROM game_webhook WHERE game_id = 'g2'`);
+    }
+  });
 });
 
