@@ -51,3 +51,17 @@ await run('purchase, 1,000 keys', {
   ],
 });
 await run('read, one hot key (cached)', { url: `${base}/v1/games/${GAME}/stock/hot`, method: 'GET', headers: { 'x-api-key': key } });
+
+// ---- groups + RAP ----
+const g = await fetch(`${base}/v1/games/${GAME}/groups`, {
+  method: 'POST',
+  headers: { ...headers, 'idempotency-key': randomUUID() },
+  body: JSON.stringify({ kind: 'guild', name: `load-${Date.now()}`, leaderId: `leader-${Date.now()}` }),
+}).then((r) => r.json());
+const gid = g.data.groupId;
+const fresh = (body) => [{ setupRequest: (req) => ({ ...req, headers: { ...req.headers, 'idempotency-key': randomUUID() }, body }) }];
+
+await run('group bank deposit, one group', { url: `${base}/v1/games/${GAME}/groups/${gid}/balances/coins/adjust`, method: 'POST', requests: fresh('{"delta":1}') });
+await run('group read (info+roles+balances)', { url: `${base}/v1/games/${GAME}/groups/${gid}`, method: 'GET', headers: { 'x-api-key': key } });
+await run('RAP sale, one hot item', { url: `${base}/v1/games/${GAME}/rap/hot-hat/sales`, method: 'POST', requests: fresh('{"price":1000}') });
+await run('RAP read, one item', { url: `${base}/v1/games/${GAME}/rap/hot-hat`, method: 'GET', headers: { 'x-api-key': key } });

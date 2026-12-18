@@ -18,6 +18,10 @@ export const PROJECT_PERMISSIONS = [
   'stock:write',
   'serial:read',
   'serial:write',
+  'groups:read',
+  'groups:write',
+  'rap:read',
+  'rap:write',
 ] as const;
 
 /** Only meaningful in global roles (platform administration). */
@@ -47,6 +51,10 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'stock:write': 'Create and change stock values.',
   'serial:read': 'Read serial issuers.',
   'serial:write': 'Create serial issuers and issue numbers.',
+  'groups:read': 'Read groups (guilds, clans), their members, roles, data, balances and inventory.',
+  'groups:write': 'Create and change groups, members, roles, data, balances and inventory.',
+  'rap:read': 'Read item RAP (recent average price) and sales history.',
+  'rap:write': 'Record item sales that move the RAP.',
   'projects:create': 'Create new projects.',
   'users:read': 'List and see every user.',
   'users:manage': 'Create, disable and reset users.',

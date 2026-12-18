@@ -17,9 +17,11 @@ import { registerProjectRoutes } from './core/access/projects.routes';
 import type { ResourceModule } from './core/module';
 import { stockModule } from './modules/stock';
 import { serialModule } from './modules/serial';
+import { groupsModule } from './modules/groups';
+import { rapModule } from './modules/rap';
 
 /** Every resource module. Add a new module here (its folder is otherwise self-contained). */
-const MODULES: ResourceModule[] = [stockModule, serialModule];
+const MODULES: ResourceModule[] = [stockModule, serialModule, groupsModule, rapModule];
 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const app = Fastify({

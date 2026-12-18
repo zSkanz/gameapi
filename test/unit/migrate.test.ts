@@ -12,6 +12,8 @@ describe('migrations', () => {
       'modules/serial/sql/002_init.sql',
       'core/db/sql/003_access_control.sql',
       'core/db/sql/004_statement_timeout.sql',
+      'modules/groups/sql/005_groups.sql',
+      'modules/rap/sql/006_rap.sql',
     ]);
   });
 

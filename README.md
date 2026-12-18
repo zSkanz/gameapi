@@ -1,8 +1,8 @@
 # GameApi
 
 HTTP API for Roblox game servers and the people who run them. Many game servers call it at
-once; every mutation is atomic and exactly-once. Modules: **Limited Stock** and **Serial
-numbers**. Access is organised in **projects** (each groups games, people and API keys) with
+once; every mutation is atomic and exactly-once. Modules: **Limited Stock**, **Serial
+numbers**, **Groups** (guilds, clans, parties) and **RAP** (recent average price of items). Access is organised in **projects** (each groups games, people and API keys) with
 **roles per project** and **global roles**.
 
 - **Runtime:** TypeScript + Fastify 5 (Node 22)
@@ -90,6 +90,25 @@ All under `/v1/games/{gameId}/…`. Mutations need an `Idempotency-Key`
 | `POST serial/{key}/get` | Create an issuer (`start`, optional `max`, optional linked `stockKey`) |
 | `POST serial/{key}/issue` | Next unique number, exactly-once; a linked stock loses one unit |
 | `GET serial/{key}` · `GET serial` | Read one or list |
+| `POST groups` · `GET groups` · `GET groups/{id}` | Create (idempotent), list/search, read info + roles + balances |
+| `PATCH groups/{id}` · `DELETE groups/{id}` | Edit name, tag, member limit, default role; disband |
+| `PUT` / `PATCH groups/{id}/data` | Replace or merge custom JSON data (≤ 64 KB), optional compare-and-set |
+| `GET/POST groups/{id}/members` · `DELETE …/members/{player}` | List, add, kick or leave |
+| `POST …/members/{player}/role` · `/promote` · `/demote` | Change rank |
+| `POST groups/{id}/leader` | Transfer leadership |
+| `GET/POST groups/{id}/roles` · `PATCH/DELETE …/roles/{role}` | Custom ranked roles with group permissions |
+| `POST groups/{id}/balances/{currency}/adjust` | Group bank, exactly-once, never negative |
+| `GET groups/{id}/inventory` · `POST …/inventory/{item}/adjust` | Group inventory, exactly-once |
+| `GET groups/players/{player}` | The groups a player is in |
+| `POST rap/{item}/sales` | Record a sale; RAP moves 10% toward the price per unit |
+| `GET rap/{item}` · `POST rap/batch` · `GET rap` | Read one, up to 500, or list by RAP / volume / recent |
+| `GET rap/{item}/history` · `GET rap/{item}/sales` | Daily chart data and recent sales |
+
+**Groups.** Every group has a `kind` (`guild`, `clan`…); a player is in at most one group per
+kind. Roles are ranked 1–254; the leader holds the built-in `leader` role (255). Pass
+`actorId` (the player acting) and the API enforces their group permission and rank: you can
+only act on members and roles ranked below you, and only grant permissions you hold. Without
+`actorId` the game server acts with full power.
 
 Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and
 429/503 send `Retry-After`.
