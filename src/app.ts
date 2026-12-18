@@ -22,6 +22,7 @@ import { groupsModule } from './modules/groups';
 import { rapModule } from './modules/rap';
 import { imagesModule } from './modules/images';
 import { scriptsModule } from './modules/scripts';
+import { discordModule, discordInteractionsPlugin, discordRepo } from './modules/discord';
 import { funnelModule } from './modules/funnel';
 import { robloxModule } from './modules/roblox';
 import { configModule } from './modules/config';
@@ -35,6 +36,7 @@ const MODULES: ResourceModule[] = [
   rapModule,
   imagesModule,
   scriptsModule,
+  discordModule,
   funnelModule,
   robloxModule,
   configModule,
@@ -86,6 +88,9 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
 
   // The admin panel's API (cookie sessions). After docs, whose onRoute hook filters it out.
   await app.register(panelPlugin, { prefix: '/v1/panel' });
+
+  // Discord calls this one itself (signed requests, no API key): /v1/discord/interactions/:gameId
+  await app.register(discordInteractionsPlugin, { prefix: '/v1/discord', repo: discordRepo(app.pg) });
 
   // Mount each module under /v1/games/:gameId/<name>
   for (const mod of MODULES) {

@@ -92,7 +92,7 @@ export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number]['channel'];
 export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [WebhookChannel, ...WebhookChannel[]];
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
-  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'API keys': 'keys', Access: 'access', Project: 'access',
+  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'Discord bot': 'config', 'API keys': 'keys', Access: 'access', Project: 'access',
   Config: 'config', Funnels: 'funnels', Roblox: 'roblox',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
@@ -434,6 +434,23 @@ export function describeAction(ctx: ActionContext): Described | null {
   }
   if (r.endsWith('/images/:code') && m === 'DELETE') {
     return D({ emoji: '🗑️', title: 'Image deleted', category: 'Images', tab: 'images', colour: COLOUR.danger, text: `deleted the image ${code(ctx.params.code)}; the code no longer works in game`, fields: [f('Code', code(ctx.params.code))] });
+  }
+
+  // ---- discord bot ----
+  if (/\/discord-bot\/?$/.test(r) && m === 'PUT') {
+    // Never print the body: it may hold the bot token.
+    const created = res.created === true;
+    return D({
+      emoji: '🤖', title: created ? 'Discord bot linked' : 'Discord bot updated', category: 'Discord bot', tab: 'discord', colour: created ? COLOUR.create : COLOUR.edit,
+      text: `${created ? 'linked a Discord bot to' : 'updated the Discord bot of'} this game`,
+      fields: [f('Application', code(res.applicationId)), f('Enabled', res.enabled ? 'Yes' : 'No'), f('Custom commands', n(Array.isArray(res.commands) ? res.commands.length : 0))],
+    });
+  }
+  if (/\/discord-bot\/?$/.test(r) && m === 'DELETE') {
+    return D({ emoji: '🤖', title: 'Discord bot unlinked', category: 'Discord bot', tab: 'discord', colour: COLOUR.danger, text: 'unlinked the Discord bot of this game', fields: [] });
+  }
+  if (r.endsWith('/discord-bot/sync')) {
+    return D({ emoji: '🔄', title: 'Discord commands registered', category: 'Discord bot', tab: 'discord', colour: COLOUR.edit, text: 'registered the bot slash commands with Discord', fields: [f('Commands', list(res.registered), false), f('Scope', res.scope === 'guild' ? 'One server' : 'Global')] });
   }
 
   // ---- scripts ----

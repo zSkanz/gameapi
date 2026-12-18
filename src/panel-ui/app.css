@@ -2499,3 +2499,55 @@ dialog:focus-visible {
 .script-ref .kv {
   grid-template-columns: minmax(0, 280px) 1fr;
 }
+
+/* ---- discord bot ---- */
+.guide-steps {
+  margin: 0;
+  padding-left: var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.guide-url {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.guide-url .mono {
+  flex: 1;
+  min-width: 0;
+}
+.discord-builtin {
+  white-space: normal;
+  align-items: flex-start;
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+.discord-command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.discord-option {
+  padding-left: var(--sp-4);
+  border-left: 2px solid var(--border);
+}
+.discord-perms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--sp-2) var(--sp-4);
+}
+.discord-perms .check {
+  white-space: normal;
+}

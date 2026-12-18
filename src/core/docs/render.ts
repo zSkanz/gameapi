@@ -326,6 +326,7 @@ footer{margin-top:48px; color:var(--muted); font-size:13px}
       <div class="card"><h3>Authentication</h3><p>Game servers send <code>X-Api-Key</code> (a project key). People send <code>Authorization: Bearer &lt;token&gt;</code> from <code>/v1/auth/login</code>.</p></div>
       <div class="card"><h3>Idempotency</h3><p>Mutations need <code>Idempotency-Key</code>. Generate it once per action and reuse it on retries: the change applies exactly once.</p></div>
       <div class="card"><h3>Responses</h3><p>Always <code>{ ok, data | error, meta }</code>. Errors carry a stable <code>error.code</code>; 429 and 503 send <code>Retry-After</code>.</p></div>
+      <div class="card"><h3>Discord bot per game</h3><p>Create an application in the Discord Developer Portal, then link it in the panel (game → Discord bot): Application ID, Public Key and bot token. Paste <code>/v1/discord/interactions/&lt;gameId&gt;</code> as its Interactions Endpoint URL and register the commands. Built-ins: <code>/image</code>, <code>/leaderboard</code>, <code>/rap</code>; custom commands call your game scripts.</p></div>
       <div class="card"><h3>Machine readable</h3><p>The same catalog as JSON at <a href="/docs.json">/docs.json</a>.</p></div>
     </div>
     ${sections}

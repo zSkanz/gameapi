@@ -475,6 +475,51 @@ export const api = {
   putImageSettings: (gameId: string, body: Partial<ImageSettings>) => request<ImageSettings>('PUT', `${game(gameId)}/images/settings`, { body }),
 };
 
+export const discordApi = {
+  get: (gameId: string, signal?: AbortSignal) => request<DiscordBot | { linked: false; interactionsUrl: string }>('GET', `${game(gameId)}/discord-bot`, sig(signal)),
+  put: (gameId: string, body: DiscordBotInput) => request<DiscordBot & { created: boolean }>('PUT', `${game(gameId)}/discord-bot`, { body }),
+  remove: (gameId: string) => request<{ deleted: true }>('DELETE', `${game(gameId)}/discord-bot`),
+  sync: (gameId: string) => request<{ registered: string[]; scope: 'guild' | 'global' }>('POST', `${game(gameId)}/discord-bot/sync`),
+};
+
+export type DiscordOptionType = 'string' | 'integer' | 'number' | 'boolean' | 'user' | 'attachment';
+export interface DiscordCommand {
+  name: string;
+  description: string;
+  scriptId: string;
+  path: string;
+  ephemeral: boolean;
+  options: { name: string; description: string; type: DiscordOptionType; required: boolean }[];
+}
+export interface DiscordBot {
+  applicationId: string;
+  publicKey: string;
+  hasToken: boolean;
+  guildId: string | null;
+  enabled: boolean;
+  permissions: string[];
+  builtins: { image: boolean; leaderboard: boolean; rap: boolean };
+  commands: DiscordCommand[];
+  interactions: number;
+  lastInteractionAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  lastSyncAt: string | null;
+  lastSyncError: string | null;
+  updatedAt: string;
+  interactionsUrl: string;
+}
+export interface DiscordBotInput {
+  applicationId: string;
+  publicKey: string;
+  botToken?: string | null;
+  guildId?: string | null;
+  enabled?: boolean;
+  permissions?: string[];
+  builtins?: { image: boolean; leaderboard: boolean; rap: boolean };
+  commands?: DiscordCommand[];
+}
+
 export const scriptsApi = {
   list: (gameId: string, signal?: AbortSignal) => request<ScriptSummary[]>('GET', `${game(gameId)}/scripts`, sig(signal)),
   get: (gameId: string, scriptId: string, signal?: AbortSignal) => request<Script>('GET', scr_(gameId, scriptId), sig(signal)),

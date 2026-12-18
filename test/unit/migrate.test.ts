@@ -30,6 +30,7 @@ describe('migrations', () => {
       'modules/images/sql/020_images.sql',
       'modules/groups/sql/021_group_leaderboards.sql',
       'modules/scripts/sql/022_scripts.sql',
+      'modules/discord/sql/023_discord_bot.sql',
     ]);
   });
 

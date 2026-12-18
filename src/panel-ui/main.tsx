@@ -38,6 +38,7 @@ import { GroupsTab } from './pages/GroupsTab';
 import { RapTab } from './pages/RapTab';
 import { ImagesTab } from './pages/ImagesTab';
 import { ScriptsTab } from './pages/ScriptsTab';
+import { DiscordBotTab } from './pages/DiscordBotTab';
 import '@fontsource-variable/inter';
 import './app.css';
 
@@ -113,6 +114,7 @@ function App() {
             <Route path="rap" element={<RapTab />} />
             <Route path="images" element={<ImagesTab />} />
             <Route path="scripts" element={<ScriptsTab />} />
+            <Route path="discord" element={<DiscordBotTab />} />
             <Route path="roblox" element={<RobloxTab />} />
             <Route path="client" element={<ClientTab />} />
             {/* Nested rather than two sibling paths, so the detail page's relative ".." lands
