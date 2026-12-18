@@ -1,5 +1,3 @@
-import type { ErrorCode } from '../errors/app-error';
-
 /** The single response envelope used by every module. */
 export interface Meta {
   requestId: string;
@@ -7,7 +5,7 @@ export interface Meta {
 }
 
 export interface ApiError {
-  code: ErrorCode;
+  code: string;
   message: string;
   details?: Record<string, unknown>;
 }

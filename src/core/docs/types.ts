@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from 'zod';
+import type { ZodType } from 'zod';
 
 /** Optional per-route documentation metadata, attached via route `config.docs`. */
 export interface RouteDoc {
@@ -6,7 +6,7 @@ export interface RouteDoc {
   group?: string; // section header, e.g. 'Stock'
   idempotency?: boolean; // requires an Idempotency-Key header
   params?: Record<string, string>; // path param -> description
-  body?: ZodTypeAny; // request body schema (rendered to JSON Schema automatically)
+  body?: ZodType; // request body schema (rendered to JSON Schema automatically)
   requestExample?: unknown; // concrete example body (falls back to one generated from the schema)
   responseExample?: unknown;
 }
@@ -15,12 +15,13 @@ export interface RouteDoc {
 export interface CollectedRoute {
   method: string;
   url: string;
-  public: boolean; // no x-api-key required
+  public: boolean; // no credentials required
   doc?: RouteDoc;
 }
 
 /** A fully-resolved endpoint entry for the docs catalog. */
 export interface EndpointDoc {
+  id: string; // stable anchor
   method: string;
   path: string;
   group: string;
@@ -30,6 +31,7 @@ export interface EndpointDoc {
   params?: Record<string, string>;
   body?: unknown; // JSON Schema
   requestExample?: unknown;
-  roblox?: string; // Luau snippet
+  roblox?: string; // Luau snippet (game endpoints only)
+  curl: string;
   responseExample?: unknown;
 }

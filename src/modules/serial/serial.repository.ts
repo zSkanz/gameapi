@@ -1,6 +1,9 @@
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import { Errors } from '../../core/errors/app-error';
 import { MAX_SERIAL } from '../../core/constants';
+import { paginate, withTx, type Queryable } from '../../core/db/tx';
+import type { StockCache } from '../stock/stock.cache';
+import { SerialErrors } from './serial.errors';
 
 export interface SerialState {
   gameId: string;
@@ -48,34 +51,20 @@ function effectiveStock(stockKey: string | null, stockCurrentRaw: unknown): numb
   return stockKey != null ? 0 : null;
 }
 
-type Exec = Pool | PoolClient;
+type Exec = Queryable;
 
 /**
  * The only layer that touches Postgres for serials. Issuing is atomic and exactly-once:
  * the serial row is locked FOR UPDATE, the ledger UNIQUE(game_id,serial_key,event_id)
  * makes a retried issue replay the same number, and a linked stock is decremented in the
- * same transaction (so "issue a number" and "consume a unit" can never diverge).
+ * same transaction (so "issue a number" and "consume a unit" can never diverge), with a
+ * matching stock_ledger row so the stock audit trail stays complete.
  */
 export class SerialRepository {
   constructor(
     private readonly pg: Pool,
-    private readonly autoProvision: boolean,
+    private readonly stockCache: StockCache,
   ) {}
-
-  private async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
-    const c = await this.pg.connect();
-    try {
-      await c.query('BEGIN');
-      const r = await fn(c);
-      await c.query('COMMIT');
-      return r;
-    } catch (err) {
-      await c.query('ROLLBACK').catch(() => {});
-      throw err;
-    } finally {
-      c.release();
-    }
-  }
 
   private async readState(exec: Exec, gameId: string, serialKey: string): Promise<SerialState | null> {
     const r = await exec.query(
@@ -109,11 +98,13 @@ export class SerialRepository {
     serialKey: string,
     opts: { start: number; max: number | null; stockKey: string | null },
     keyId: string,
+    maxKeys: number,
   ): Promise<SerialState> {
-    const created = await this.tx(async (c) => {
-      if (this.autoProvision) {
-        await c.query(`INSERT INTO game (game_id, name) VALUES ($1, $1) ON CONFLICT DO NOTHING`, [gameId]);
-      }
+    const existing = await this.readState(this.pg, gameId, serialKey);
+    if (existing) return { ...existing, created: false };
+
+    const created = await withTx(this.pg, async (c) => {
+      await c.query(`SELECT pg_advisory_xact_lock(hashtext('serial-create:' || $1))`, [gameId]);
       const ins = await c.query(
         `INSERT INTO serial (game_id, serial_key, start_num, next_num, max_num, stock_key, created_by)
          VALUES ($1, $2, $3, $3, $4, $5, $6)
@@ -121,7 +112,10 @@ export class SerialRepository {
          RETURNING serial_key`,
         [gameId, serialKey, opts.start, opts.max, opts.stockKey, keyId],
       );
-      return (ins.rowCount ?? 0) > 0;
+      if ((ins.rowCount ?? 0) === 0) return false;
+      const count = await c.query(`SELECT COUNT(*) AS n FROM serial WHERE game_id=$1`, [gameId]);
+      if (Number(count.rows[0].n) > maxKeys) throw Errors.quotaExceeded(gameId, maxKeys);
+      return true;
     });
     const state = await this.readState(this.pg, gameId, serialKey);
     return { ...state!, created };
@@ -129,7 +123,8 @@ export class SerialRepository {
 
   // ---------------------------------------------------------------- issue
   async issue(gameId: string, serialKey: string, eventId: string, keyId: string): Promise<IssueResult> {
-    return this.tx(async (c) => {
+    let touchedStock: string | null = null;
+    const result = await withTx(this.pg, async (c) => {
       // 1) idempotency claim (rolled back if the issue can't be fulfilled)
       const claim = await c.query(
         `INSERT INTO serial_ledger (event_id, game_id, serial_key, issued, api_key_id)
@@ -153,7 +148,7 @@ export class SerialRepository {
         `SELECT next_num, max_num, stock_key FROM serial WHERE game_id=$1 AND serial_key=$2 FOR UPDATE`,
         [gameId, serialKey],
       );
-      if (s.rowCount === 0) throw Errors.serialNotFound(gameId, serialKey);
+      if (s.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
       const next = Number(s.rows[0].next_num);
       const max = s.rows[0].max_num == null ? null : Number(s.rows[0].max_num);
       const stockKey = (s.rows[0].stock_key ?? null) as string | null;
@@ -162,7 +157,7 @@ export class SerialRepository {
       // where Number(bigint) would round and start handing out duplicates.
       const ceiling = max !== null ? max : MAX_SERIAL;
       if (next > ceiling) {
-        throw Errors.serialExhausted(gameId, serialKey, max !== null ? 'max reached' : 'serial space exhausted');
+        throw SerialErrors.exhausted(gameId, serialKey, max !== null ? 'max reached' : 'serial space exhausted');
       }
 
       // 3) if linked to a stock, decrement it atomically (0 or missing -> exhausted)
@@ -174,8 +169,15 @@ export class SerialRepository {
            RETURNING current_stock`,
           [gameId, stockKey],
         );
-        if (u.rowCount === 0) throw Errors.serialExhausted(gameId, serialKey, 'linked stock depleted');
+        if (u.rowCount === 0) throw SerialErrors.exhausted(gameId, serialKey, 'linked stock depleted');
         stockAfter = Number(u.rows[0].current_stock);
+        // Keep the stock ledger complete: every unit that leaves the stock has a row.
+        await c.query(
+          `INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, api_key_id)
+           VALUES ($1, $2, $3, 'serial_issue', 1, -1, $4, $5)`,
+          [`serial:${serialKey}:${eventId}`, gameId, stockKey, stockAfter, keyId],
+        );
+        touchedStock = stockKey;
       }
 
       // 4) issue the number, advance the counter, fill the ledger
@@ -185,12 +187,14 @@ export class SerialRepository {
 
       return { gameId, serialKey, serial: issued, remaining: computeRemaining(max, issued + 1, stockAfter), replayed: false };
     });
+    if (touchedStock) await this.stockCache.invalidate(gameId, touchedStock);
+    return result;
   }
 
   // ---------------------------------------------------------------- read state
   async read(gameId: string, serialKey: string): Promise<SerialState> {
     const state = await this.readState(this.pg, gameId, serialKey);
-    if (!state) throw Errors.serialNotFound(gameId, serialKey);
+    if (!state) throw SerialErrors.notFound(gameId, serialKey);
     return state;
   }
 
@@ -200,26 +204,29 @@ export class SerialRepository {
     limit: number,
     offset: number,
   ): Promise<{ items: SerialListItem[]; total: number }> {
-    const r = await this.pg.query(
+    const { rows, total } = await paginate(
+      this.pg,
       `SELECT s.serial_key, s.start_num, s.next_num, s.max_num, s.stock_key,
               st.current_stock AS stock_current, COUNT(*) OVER() AS total
        FROM serial s
        LEFT JOIN stock st ON st.game_id = s.game_id AND st.stock_key = s.stock_key
        WHERE s.game_id=$1 ORDER BY s.serial_key LIMIT $2 OFFSET $3`,
-      [gameId, limit, offset],
+      `SELECT COUNT(*) FROM serial WHERE game_id=$1`,
+      [gameId],
+      limit,
+      offset,
     );
-    const total = r.rowCount && r.rowCount > 0 ? Number(r.rows[0].total) : 0;
-    const items = r.rows.map((row): SerialListItem => {
+    const items = rows.map((row): SerialListItem => {
       const start = Number(row.start_num);
       const next = Number(row.next_num);
       const max = row.max_num == null ? null : Number(row.max_num);
-      const stockCurrent = effectiveStock(row.stock_key, row.stock_current);
+      const stockCurrent = effectiveStock(row.stock_key as string | null, row.stock_current);
       return {
-        serialKey: row.serial_key,
+        serialKey: row.serial_key as string,
         start,
         next,
         max,
-        stockKey: row.stock_key ?? null,
+        stockKey: (row.stock_key as string | null) ?? null,
         issued: next - start,
         remaining: computeRemaining(max, next, stockCurrent),
       };

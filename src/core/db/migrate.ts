@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Pool } from 'pg';
@@ -13,7 +14,7 @@ async function findSqlFiles(root: string): Promise<string[]> {
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch {
-      return; // directory may not exist (e.g. no core/sql yet)
+      return; // directory may not exist
     }
     for (const e of entries) {
       const abs = path.join(dir, e.name);
@@ -25,17 +26,42 @@ async function findSqlFiles(root: string): Promise<string[]> {
   return out;
 }
 
+/** Checksum over LF-normalized content, so a Windows checkout (CRLF) hashes the same. */
+export function migrationChecksum(sql: string): string {
+  return createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex');
+}
+
+export interface MigrationFile {
+  /** Path relative to the source root, always with forward slashes (e.g. modules/stock/sql/001_init.sql). */
+  id: string;
+  abs: string;
+}
+
 /**
- * Apply pending SQL migrations in filename order. Migrations are globbed from the whole
- * source tree (core + every modules/<x>/sql), so adding a module needs no core edit.
- * Each file runs once, tracked in schema_migrations, inside its own transaction.
+ * Order: by file name (the global NNN_ prefix), then by relative path as a tie-break.
+ * Migration ids are the RELATIVE PATH, so two modules may both ship `003_init.sql`
+ * without one silently shadowing the other.
  */
-export async function runMigrations(pool: Pool, log: (msg: string) => void = console.log): Promise<void> {
+export async function listMigrations(root: string): Promise<MigrationFile[]> {
+  const files = await findSqlFiles(root);
+  return files
+    .map((abs) => ({ abs, id: path.relative(root, abs).split(path.sep).join('/') }))
+    .sort((a, b) => {
+      const byName = path.basename(a.id).localeCompare(path.basename(b.id));
+      return byName !== 0 ? byName : a.id.localeCompare(b.id);
+    });
+}
+
+/**
+ * Apply pending SQL migrations. Migrations are globbed from the whole source tree (core +
+ * every modules/<x>/sql), so adding a module needs no core edit. Each file runs once inside
+ * its own transaction, tracked in schema_migrations by relative path + checksum. Editing a
+ * migration that was already applied aborts the run (write a new migration instead).
+ */
+export async function runMigrations(pool: Pool, log: (msg: string) => void = console.log, rootDir?: string): Promise<void> {
   // src root: dist/ in prod, src/ in dev (this file lives at <root>/core/db/migrate).
-  const root = path.resolve(__dirname, '..', '..');
-  const files = (await findSqlFiles(root)).sort((a, b) =>
-    path.basename(a).localeCompare(path.basename(b)),
-  );
+  const root = rootDir ?? path.resolve(__dirname, '..', '..');
+  const files = await listMigrations(root);
 
   const client = await pool.connect();
   try {
@@ -46,23 +72,52 @@ export async function runMigrations(pool: Pool, log: (msg: string) => void = con
          applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
        )`,
     );
-    const applied = new Set(
-      (await client.query('SELECT filename FROM schema_migrations')).rows.map((r) => r.filename),
-    );
+    await client.query(`ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT`);
+
+    const rows = (await client.query('SELECT filename, checksum FROM schema_migrations')).rows as {
+      filename: string;
+      checksum: string | null;
+    }[];
+    const applied = new Map(rows.map((r) => [r.filename, r.checksum]));
 
     for (const file of files) {
-      const name = path.basename(file);
-      if (applied.has(name)) continue;
-      const sql = await fs.readFile(file, 'utf8');
-      log(`migrate: applying ${name}`);
+      const sql = await fs.readFile(file.abs, 'utf8');
+      const sum = migrationChecksum(sql);
+      const legacyName = path.basename(file.id);
+
+      // Older versions tracked migrations by bare file name: adopt those rows in place.
+      if (!applied.has(file.id) && applied.has(legacyName)) {
+        await client.query('UPDATE schema_migrations SET filename=$1, checksum=$2 WHERE filename=$3', [
+          file.id,
+          sum,
+          legacyName,
+        ]);
+        applied.delete(legacyName);
+        applied.set(file.id, sum);
+        continue;
+      }
+
+      if (applied.has(file.id)) {
+        const stored = applied.get(file.id);
+        if (stored == null) {
+          await client.query('UPDATE schema_migrations SET checksum=$2 WHERE filename=$1', [file.id, sum]);
+        } else if (stored !== sum) {
+          throw new Error(
+            `Migration ${file.id} was modified after it was applied (checksum mismatch). Revert the edit and add a new migration instead.`,
+          );
+        }
+        continue;
+      }
+
+      log(`migrate: applying ${file.id}`);
       try {
         await client.query('BEGIN');
         await client.query(sql);
-        await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [name]);
+        await client.query('INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)', [file.id, sum]);
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK');
-        throw new Error(`Migration ${name} failed: ${(err as Error).message}`);
+        throw new Error(`Migration ${file.id} failed: ${(err as Error).message}`);
       }
     }
     log('migrate: up to date');

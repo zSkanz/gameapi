@@ -18,7 +18,8 @@ function readSecret(name: string): string | undefined {
       throw new Error(`Failed to read ${name}_FILE at ${fileVar}: ${(err as Error).message}`);
     }
   }
-  return process.env[name];
+  const v = process.env[name];
+  return v === '' ? undefined : v;
 }
 
 const boolish = z
@@ -26,15 +27,18 @@ const boolish = z
   .transform((v) => v === 'true' || v === '1' || v === 'yes')
   .pipe(z.boolean());
 
+/** Root API keys must be long enough to be unguessable when running in production. */
+export const MIN_ROOT_KEY_LENGTH = 32;
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(3000),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
-  TRUST_PROXY: boolish.default('true'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  TRUST_PROXY: boolish.default(true),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(16_384),
-  METRICS_ENABLED: boolish.default('true'),
+  METRICS_ENABLED: boolish.default(true),
 
   REDIS_URL: z.string().url().default('redis://localhost:6379/0'),
   REDIS_KEY_PREFIX: z.string().default('gapi:v1:'),
@@ -42,18 +46,29 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().default('postgres://gameapi:gameapi@localhost:5432/gameapi'),
   PG_POOL_MAX: z.coerce.number().int().positive().default(10),
 
-  MAX_STOCK: z.coerce.number().int().positive().default(1_000_000_000),
-  AUTO_PROVISION_GAMES: boolish.default('true'),
+  AUTO_PROVISION_GAMES: boolish.default(true),
   READ_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(3), // 0 disables the read cache
   CLUSTER_WORKERS: z.coerce.number().int().min(1).default(1), // >1 forks N workers per process
 
   RATE_LIMIT_KEY_PER_MIN: z.coerce.number().int().positive().default(6_000),
   RATE_LIMIT_GAME_PER_MIN: z.coerce.number().int().positive().default(12_000),
+  /** Failed authentications per client IP per minute before answering 429. */
+  RATE_LIMIT_AUTH_FAIL_PER_MIN: z.coerce.number().int().positive().default(30),
+  /** Login attempts per IP and per e-mail per minute. */
+  RATE_LIMIT_LOGIN_PER_MIN: z.coerce.number().int().positive().default(10),
+
+  /** How long a user session token lives. */
+  SESSION_TTL_HOURS: z.coerce.number().int().positive().default(24 * 7),
+  /** In-process cache of resolved credentials (seconds). Revocations take effect within this window. 0 disables. */
+  AUTH_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(30),
+  /** In-process cache of game/project status (seconds). 0 disables. */
+  GAME_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(5),
 });
 
 export interface AppConfig {
   env: z.infer<typeof EnvSchema>;
-  apiKeys: string[]; // resolved from API_KEYS_FILE or API_KEYS
+  /** Root (global, full-access) keys from API_KEYS_FILE or API_KEYS. May be empty when users/DB keys are used. */
+  apiKeys: string[];
   redisPassword: string | undefined;
   pgPassword: string | undefined;
 }
@@ -70,14 +85,18 @@ export function loadConfig(): AppConfig {
     throw new Error(`Invalid configuration:\n${issues}`);
   }
 
-  const apiKeysRaw = readSecret('API_KEYS');
-  const apiKeys = (apiKeysRaw ?? '')
+  const apiKeys = (readSecret('API_KEYS') ?? '')
     .split(',')
     .map((k) => k.trim())
     .filter((k) => k.length > 0);
 
-  if (apiKeys.length === 0) {
-    throw new Error('No API keys configured. Set API_KEYS or API_KEYS_FILE.');
+  if (parsed.data.NODE_ENV === 'production') {
+    const weak = apiKeys.filter((k) => k.length < MIN_ROOT_KEY_LENGTH || /change_me/i.test(k));
+    if (weak.length > 0) {
+      throw new Error(
+        `API_KEYS contains ${weak.length} weak key(s): root keys must be at least ${MIN_ROOT_KEY_LENGTH} characters and not the example value.`,
+      );
+    }
   }
 
   cached = {
@@ -87,4 +106,9 @@ export function loadConfig(): AppConfig {
     pgPassword: readSecret('PGPASSWORD'),
   };
   return cached;
+}
+
+/** Test helper: forget the cached config so a new environment can be loaded. */
+export function resetConfigCache(): void {
+  cached = undefined;
 }

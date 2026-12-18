@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ResourceModule } from '../../core/module';
+import { StockCache } from '../stock/stock.cache';
 import { SerialRepository } from './serial.repository';
 import { registerSerialRoutes } from './serial.routes';
 
@@ -7,8 +8,10 @@ import { registerSerialRoutes } from './serial.routes';
 export const serialModule: ResourceModule = {
   name: 'serial',
   register(scope: FastifyInstance): void {
-    const repo = new SerialRepository(scope.pg, scope.config.env.AUTO_PROVISION_GAMES);
-    registerSerialRoutes(scope, repo);
+    const { env } = scope.config;
+    // A stock-linked issue decrements stock, so it must invalidate the stock read cache too.
+    const stockCache = new StockCache(scope.redis, env.REDIS_KEY_PREFIX, env.READ_CACHE_TTL_SECONDS);
+    registerSerialRoutes(scope, new SerialRepository(scope.pg, stockCache));
   },
 };
 

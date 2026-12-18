@@ -5,7 +5,7 @@
   "license": "UNLICENSED",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "main": "dist/server.js",
   "scripts": {
@@ -15,22 +15,25 @@
     "migrate": "node dist/migrate.js",
     "migrate:dev": "tsx src/migrate.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "create-admin": "tsx src/cli/create-admin.ts",
+    "create-admin:prod": "node dist/cli/create-admin.js",
+    "test:integration": "vitest run test/integration",
+    "test:unit": "vitest run test/unit"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
-    "fastify": "^5.2.0",
+    "fastify": "^5.12.10",
     "ioredis": "^5.4.2",
     "pg": "^8.13.1",
     "prom-client": "^15.1.3",
-    "zod": "^3.24.1",
-    "zod-to-json-schema": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
-    "@types/pg": "^8.11.10",
-    "tsx": "^4.19.2",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.3",
-    "vitest": "^2.1.8"
+    "vitest": "^5.1.2"
   }
 }

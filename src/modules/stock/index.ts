@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ResourceModule } from '../../core/module';
+import { StockCache } from './stock.cache';
 import { StockRepository } from './stock.repository';
 import { registerStockRoutes } from './stock.routes';
 
@@ -7,8 +8,9 @@ import { registerStockRoutes } from './stock.routes';
 export const stockModule: ResourceModule = {
   name: 'stock',
   register(scope: FastifyInstance): void {
-    const repository = new StockRepository(scope.pg, scope.redis, scope.config);
-    registerStockRoutes(scope, repository);
+    const { env } = scope.config;
+    const cache = new StockCache(scope.redis, env.REDIS_KEY_PREFIX, env.READ_CACHE_TTL_SECONDS);
+    registerStockRoutes(scope, new StockRepository(scope.pg, cache));
   },
 };
 

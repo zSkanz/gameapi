@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { ok } from '../../core/http/envelope';
-import { requireScope, requireIdempotencyKey } from '../../core/http/guards';
+import { ListQuery, parseBody, parseInput } from '../../core/http/validation';
+import { requireGame, requireIdempotencyKey } from '../../core/http/guards';
 import type { SerialRepository } from './serial.repository';
-import { SerialParams, SerialGameParams, GetSerialBody, ListQuery, parseBody } from './serial.schemas';
+import { SerialParams, SerialGameParams, GetSerialBody } from './serial.schemas';
 
 const PARAMS = {
   gameId: 'Game identifier (path).',
@@ -15,7 +16,7 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
   app.post(
     '/:serialKey/get',
     {
-      preHandler: [requireScope('serial:write')],
+      preHandler: [requireGame('serial:write', { autoProvision: () => true })],
       config: {
         docs: {
           group: 'Serial',
@@ -29,9 +30,9 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
       },
     },
     async (req) => {
-      const { gameId, serialKey } = SerialParams.parse(req.params);
-      const b = parseBody(GetSerialBody, req.body, 'VALIDATION_ERROR');
-      const state = await repo.getOrCreate(gameId, serialKey, { start: b.start, max: b.max ?? null, stockKey: b.stockKey ?? null }, req.principal!.keyId);
+      const { gameId, serialKey } = parseInput(SerialParams, req.params);
+      const b = parseBody(GetSerialBody, req.body);
+      const state = await repo.getOrCreate(gameId, serialKey, { start: b.start, max: b.max ?? null, stockKey: b.stockKey ?? null }, req.principal!.id, req.game!.maxKeys);
       return ok(state, req.id);
     },
   );
@@ -40,7 +41,7 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
   app.post(
     '/:serialKey/issue',
     {
-      preHandler: [requireScope('serial:write'), requireIdempotencyKey('issue')],
+      preHandler: [requireGame('serial:write'), requireIdempotencyKey('issue')],
       config: {
         docs: {
           group: 'Serial',
@@ -52,8 +53,8 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
       },
     },
     async (req) => {
-      const { gameId, serialKey } = SerialParams.parse(req.params);
-      return ok(await repo.issue(gameId, serialKey, req.idempotencyKey!, req.principal!.keyId), req.id);
+      const { gameId, serialKey } = parseInput(SerialParams, req.params);
+      return ok(await repo.issue(gameId, serialKey, req.idempotencyKey!, req.principal!.id), req.id);
     },
   );
 
@@ -61,7 +62,7 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
   app.get(
     '/:serialKey',
     {
-      preHandler: [requireScope('serial:read')],
+      preHandler: [requireGame('serial:read')],
       config: {
         docs: {
           group: 'Serial',
@@ -72,7 +73,7 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
       },
     },
     async (req) => {
-      const { gameId, serialKey } = SerialParams.parse(req.params);
+      const { gameId, serialKey } = parseInput(SerialParams, req.params);
       return ok(await repo.read(gameId, serialKey), req.id);
     },
   );
@@ -81,7 +82,7 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
   app.get(
     '/',
     {
-      preHandler: [requireScope('serial:read')],
+      preHandler: [requireGame('serial:read')],
       config: {
         docs: {
           group: 'Serial',
@@ -98,8 +99,8 @@ export function registerSerialRoutes(app: FastifyInstance, repo: SerialRepositor
       },
     },
     async (req) => {
-      const { gameId } = SerialGameParams.parse(req.params);
-      const { limit, offset } = ListQuery.parse(req.query);
+      const { gameId } = parseInput(SerialGameParams, req.params);
+      const { limit, offset } = parseInput(ListQuery, req.query);
       const { items, total } = await repo.list(gameId, limit, offset);
       return ok({ gameId, total, limit, offset, items }, req.id);
     },

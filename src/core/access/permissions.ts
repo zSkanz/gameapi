@@ -1,0 +1,60 @@
+/**
+ * Permission catalog. A permission is `<resource>:<action>`. '*' means "every permission of
+ * the scope it is granted in": in a project role, every project permission; in a global role,
+ * everything (every project plus platform administration).
+ */
+export const PROJECT_PERMISSIONS = [
+  'project:read',
+  'project:update',
+  'games:read',
+  'games:manage',
+  'members:read',
+  'members:manage',
+  'roles:manage',
+  'keys:read',
+  'keys:manage',
+  'audit:read',
+  'stock:read',
+  'stock:write',
+  'serial:read',
+  'serial:write',
+] as const;
+
+/** Only meaningful in global roles (platform administration). */
+export const GLOBAL_ONLY_PERMISSIONS = ['projects:create', 'users:read', 'users:manage', 'global_roles:manage'] as const;
+
+export type ProjectPermission = (typeof PROJECT_PERMISSIONS)[number];
+export type GlobalOnlyPermission = (typeof GLOBAL_ONLY_PERMISSIONS)[number];
+export type Permission = ProjectPermission | GlobalOnlyPermission;
+
+export const WILDCARD = '*';
+
+const PROJECT_SET = new Set<string>(PROJECT_PERMISSIONS);
+const GLOBAL_SET = new Set<string>([...PROJECT_PERMISSIONS, ...GLOBAL_ONLY_PERMISSIONS]);
+
+export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
+  'project:read': 'See the project and its settings.',
+  'project:update': 'Rename or disable the project.',
+  'games:read': 'List the games of the project.',
+  'games:manage': 'Create, rename, disable games and change their quotas.',
+  'members:read': 'List members and roles.',
+  'members:manage': 'Add, remove and change the role of members.',
+  'roles:manage': 'Create, edit and delete custom roles of the project.',
+  'keys:read': 'List API keys (never the secret).',
+  'keys:manage': 'Create and revoke API keys.',
+  'audit:read': 'Read the audit log.',
+  'stock:read': 'Read stock values.',
+  'stock:write': 'Create and change stock values.',
+  'serial:read': 'Read serial issuers.',
+  'serial:write': 'Create serial issuers and issue numbers.',
+  'projects:create': 'Create new projects.',
+  'users:read': 'List and see every user.',
+  'users:manage': 'Create, disable and reset users.',
+  'global_roles:manage': 'Create global roles and assign them to users.',
+};
+
+/** Returns the permissions that are not valid for the scope (empty = all valid). */
+export function invalidPermissions(scope: 'global' | 'project', perms: readonly string[]): string[] {
+  const allowed = scope === 'project' ? PROJECT_SET : GLOBAL_SET;
+  return perms.filter((p) => p !== WILDCARD && !allowed.has(p));
+}

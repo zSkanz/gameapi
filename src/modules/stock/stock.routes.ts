@@ -1,35 +1,30 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ok } from '../../core/http/envelope';
-import { requireScope, requireIdempotencyKey } from '../../core/http/guards';
+import { ListQuery, parseBody, parseInput } from '../../core/http/validation';
+import { requireGame, requireIdempotencyKey } from '../../core/http/guards';
 import type { StockRepository } from './stock.repository';
-import {
-  StockParams,
-  GameParams,
-  DecreaseBody,
-  AdjustBody,
-  GetBody,
-  SetMaxBody,
-  BatchGetBody,
-  ListQuery,
-  parseBody,
-} from './stock.schemas';
+import { StockParams, GameParams, DecreaseBody, AdjustBody, GetBody, SetMaxBody, BatchGetBody } from './stock.schemas';
+import { STOCK_INVALID_AMOUNT, STOCK_INVALID_DELTA, STOCK_INVALID_EXPECTED_STOCK, STOCK_INVALID_TARGET_MAX } from './stock.errors';
 
 const PARAMS = {
   gameId: 'Game identifier (path).',
   stockKey: 'Stock key within the game (path).',
 };
 
+/** get-or-create writes when expectedStock is present; a plain read only needs stock:read. */
+const getPermission = (req: FastifyRequest): string =>
+  (req.body as { expectedStock?: unknown } | undefined)?.expectedStock !== undefined ? 'stock:write' : 'stock:read';
+
 /**
- * Routes call the repository directly: validate -> repository -> response envelope.
+ * Routes call the repository directly: guard -> validate -> repository -> envelope.
  * Each carries `config.docs` metadata that the /docs endpoint renders automatically.
  * Mounted by app.ts under /v1/games/:gameId/stock.
  */
 export function registerStockRoutes(app: FastifyInstance, repo: StockRepository): void {
-  // POST /:stockKey/decrease
   app.post(
     '/:stockKey/decrease',
     {
-      preHandler: [requireScope('stock:write'), requireIdempotencyKey('decrease')],
+      preHandler: [requireGame('stock:write'), requireIdempotencyKey('decrease')],
       config: {
         docs: {
           group: 'Stock',
@@ -43,17 +38,16 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId, stockKey } = StockParams.parse(req.params);
-      const { amount } = parseBody(DecreaseBody, req.body, 'STOCK_INVALID_AMOUNT');
-      return ok(await repo.decrease(gameId, stockKey, amount, req.idempotencyKey!, req.principal!.keyId), req.id);
+      const { gameId, stockKey } = parseInput(StockParams, req.params);
+      const { amount } = parseBody(DecreaseBody, req.body, STOCK_INVALID_AMOUNT);
+      return ok(await repo.decrease(gameId, stockKey, amount, req.idempotencyKey!, req.principal!.id), req.id);
     },
   );
 
-  // POST /:stockKey/adjust
   app.post(
     '/:stockKey/adjust',
     {
-      preHandler: [requireScope('stock:write'), requireIdempotencyKey('adjust')],
+      preHandler: [requireGame('stock:write'), requireIdempotencyKey('adjust')],
       config: {
         docs: {
           group: 'Stock',
@@ -67,21 +61,22 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId, stockKey } = StockParams.parse(req.params);
-      const { delta } = parseBody(AdjustBody, req.body, 'STOCK_INVALID_DELTA');
-      return ok(await repo.adjust(gameId, stockKey, delta, req.idempotencyKey!, req.principal!.keyId), req.id);
+      const { gameId, stockKey } = parseInput(StockParams, req.params);
+      const { delta } = parseBody(AdjustBody, req.body, STOCK_INVALID_DELTA);
+      return ok(await repo.adjust(gameId, stockKey, delta, req.idempotencyKey!, req.principal!.id), req.id);
     },
   );
 
-  // POST /:stockKey/get  (get-or-create; no Idempotency-Key — creation is naturally idempotent)
+  // get-or-create; no Idempotency-Key — creation is naturally idempotent
   app.post(
     '/:stockKey/get',
     {
-      preHandler: [requireScope('stock:read')],
+      preHandler: [requireGame(getPermission, { autoProvision: (req) => getPermission(req) === 'stock:write' })],
       config: {
         docs: {
           group: 'Stock',
-          summary: 'Get current stock; get-or-create seeding both stock and max from expectedStock when the key is missing.',
+          summary:
+            'Get current stock. With expectedStock it is get-or-create: seeds stock and max when the key is missing (needs stock:write).',
           params: PARAMS,
           body: GetBody,
           requestExample: { expectedStock: 1000 },
@@ -90,17 +85,16 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId, stockKey } = StockParams.parse(req.params);
-      const { expectedStock } = parseBody(GetBody, req.body, 'STOCK_INVALID_EXPECTED_STOCK');
-      return ok(await repo.get(gameId, stockKey, expectedStock, req.principal!.keyId), req.id);
+      const { gameId, stockKey } = parseInput(StockParams, req.params);
+      const { expectedStock } = parseBody(GetBody, req.body, STOCK_INVALID_EXPECTED_STOCK);
+      return ok(await repo.get(gameId, stockKey, expectedStock, req.principal!.id, req.game!.maxKeys), req.id);
     },
   );
 
-  // POST /:stockKey/set-max
   app.post(
     '/:stockKey/set-max',
     {
-      preHandler: [requireScope('stock:write'), requireIdempotencyKey('set-max')],
+      preHandler: [requireGame('stock:write'), requireIdempotencyKey('set-max')],
       config: {
         docs: {
           group: 'Stock',
@@ -114,21 +108,20 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId, stockKey } = StockParams.parse(req.params);
-      const { targetStockMax } = parseBody(SetMaxBody, req.body, 'STOCK_INVALID_TARGET_MAX');
-      return ok(await repo.setMax(gameId, stockKey, targetStockMax, req.idempotencyKey!, req.principal!.keyId), req.id);
+      const { gameId, stockKey } = parseInput(StockParams, req.params);
+      const { targetStockMax } = parseBody(SetMaxBody, req.body, STOCK_INVALID_TARGET_MAX);
+      return ok(await repo.setMax(gameId, stockKey, targetStockMax, req.idempotencyKey!, req.principal!.id), req.id);
     },
   );
 
-  // POST /batch  (read many keys in one request)
   app.post(
     '/batch',
     {
-      preHandler: [requireScope('stock:read')],
+      preHandler: [requireGame('stock:read')],
       config: {
         docs: {
           group: 'Stock',
-          summary: 'Read many stock keys in a single request (found in items, unknown keys in missing).',
+          summary: 'Read up to 100 stock keys in one request (found in items, unknown keys in missing).',
           params: { gameId: PARAMS.gameId },
           body: BatchGetBody,
           requestExample: { stockKeys: ['excalibur', 'shield'] },
@@ -137,17 +130,16 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId } = GameParams.parse(req.params);
-      const { stockKeys } = parseBody(BatchGetBody, req.body, 'VALIDATION_ERROR');
+      const { gameId } = parseInput(GameParams, req.params);
+      const { stockKeys } = parseBody(BatchGetBody, req.body);
       return ok(await repo.batchRead(gameId, stockKeys), req.id);
     },
   );
 
-  // GET /  (list all stock keys for the game, paginated)
   app.get(
     '/',
     {
-      preHandler: [requireScope('stock:read')],
+      preHandler: [requireGame('stock:read')],
       config: {
         docs: {
           group: 'Stock',
@@ -167,18 +159,17 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId } = GameParams.parse(req.params);
-      const { limit, offset } = ListQuery.parse(req.query);
+      const { gameId } = parseInput(GameParams, req.params);
+      const { limit, offset } = parseInput(ListQuery, req.query);
       const { items, total } = await repo.list(gameId, limit, offset);
       return ok({ gameId, total, limit, offset, items }, req.id);
     },
   );
 
-  // GET /:stockKey  (pure read, no create)
   app.get(
     '/:stockKey',
     {
-      preHandler: [requireScope('stock:read')],
+      preHandler: [requireGame('stock:read')],
       config: {
         docs: {
           group: 'Stock',
@@ -189,7 +180,7 @@ export function registerStockRoutes(app: FastifyInstance, repo: StockRepository)
       },
     },
     async (req) => {
-      const { gameId, stockKey } = StockParams.parse(req.params);
+      const { gameId, stockKey } = parseInput(StockParams, req.params);
       return ok(await repo.read(gameId, stockKey), req.id);
     },
   );
