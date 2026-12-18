@@ -97,3 +97,53 @@ export const MembersQuery = z.object({
   limit: z.coerce.number().int().min(1).max(1000).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+/**
+ * What a leaderboard ranks by:
+ *   members              member count
+ *   balance:<currency>   treasury balance (groups without one count as 0)
+ *   item:<itemKey>       inventory quantity (missing = 0)
+ *   data.<path>          a number in the group's data, e.g. data.power or data.stats.power
+ *                        (groups where it is missing or not a number are left out)
+ */
+export type LeaderboardMetric =
+  | { type: 'members' }
+  | { type: 'balance'; key: string }
+  | { type: 'item'; key: string }
+  | { type: 'data'; path: string[] };
+
+const DATA_SEGMENT = /^[A-Za-z0-9_\-]{1,64}$/;
+
+export const Metric = z
+  .string()
+  .trim()
+  .max(300)
+  .transform((s, ctx): LeaderboardMetric => {
+    if (s === 'members') return { type: 'members' };
+    const m = /^(balance|item):(.+)$/.exec(s);
+    if (m && STOCK_KEY_REGEX.test(m[2]!)) return { type: m[1] as 'balance' | 'item', key: m[2]! };
+    if (s.startsWith('data.')) {
+      const path = s.slice(5).split('.');
+      if (path.length >= 1 && path.length <= 5 && path.every((p) => DATA_SEGMENT.test(p))) return { type: 'data', path };
+    }
+    ctx.addIssue({ code: 'custom', message: 'by must be members, balance:<currency>, item:<itemKey> or data.<field>[.<field>...]' });
+    return z.NEVER;
+  });
+
+export const LeaderboardQuery = z.object({
+  by: Metric,
+  kind: Kind.optional(),
+  order: z.enum(['desc', 'asc']).default('desc'),
+  /** Filters the page by name prefix; ranks stay the overall ranks. */
+  search: z.string().trim().min(1).max(64).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+});
+
+export const RankQuery = z.object({
+  by: Metric,
+  kind: Kind.optional(),
+  order: z.enum(['desc', 'asc']).default('desc'),
+  /** Also return this many groups above and below (for "you are #12" widgets). */
+  around: z.coerce.number().int().min(0).max(25).default(0),
+});

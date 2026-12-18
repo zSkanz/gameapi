@@ -21,6 +21,8 @@
 --   api:addGroupMember(guild.groupId, friend.UserId, nil, tostring(player.UserId))
 --   api:promote(guild.groupId, friend.UserId, tostring(player.UserId))
 --   api:mergeGroupData(guild.groupId, { serverId = game.JobId })
+--   const top = api:getGroupLeaderboard("balance:coins", { kind = "guild", limit = 10 })
+--   const mine = api:getGroupRank(guild.groupId, "data.power", 2) -- #rank plus 2 above/below
 --
 --   -- RAP: record every completed trade, read values for the UI
 --   api:recordSale("dragon-sword", 1250, 1, tostring(seller.UserId), tostring(buyer.UserId))
@@ -112,6 +114,13 @@ export type CreateGroupOptions = {
 	defaultRoleId: string?,
 }
 export type Page<T> = { total: number, limit: number, offset: number, items: { T } }
+
+-- Group leaderboards. by: "members", "balance:coins", "item:sword" or "data.power" (any number
+-- in the group data, nested with dots: "data.stats.power"). Ties share a rank (1, 2, 2, 4).
+export type LeaderboardEntry = { rank: number, groupId: string, kind: string, name: string, tag: string?, leaderId: string, memberCount: number, value: number }
+export type Leaderboard = { by: string, order: string, kind: string?, total: number, limit: number, offset: number, items: { LeaderboardEntry } }
+export type GroupRank = { by: string, groupId: string, rank: number?, value: number?, total: number, around: { LeaderboardEntry } }
+export type LeaderboardOptions = { kind: string?, order: ("desc" | "asc")?, search: string?, limit: number?, offset: number? }
 
 -- RAP (recent average price) of tradable items.
 export type RapItem = { itemKey: string, rap: number?, rapExact: number?, salesCount: number, volume: number, lastPrice: number?, lastSaleAt: string? }
@@ -533,6 +542,30 @@ function GameApi.listGroups(self: GameApi, kind: string?, search: string?, limit
 		query ..= `&search={HttpService:UrlEncode(search)}`
 	end
 	return self:_request("GET", `/groups{query}`)
+end
+
+-- Top groups by any number, e.g. api:getGroupLeaderboard("balance:coins", { kind = "guild", limit = 10 }).
+-- Up to 5 seconds old, so it is safe to call from every server on a timer.
+function GameApi.getGroupLeaderboard(self: GameApi, by: string, options: LeaderboardOptions?): Leaderboard
+	const o: LeaderboardOptions = options or {}
+	local query = `by={HttpService:UrlEncode(by)}&limit={o.limit or 50}&offset={o.offset or 0}&order={o.order or "desc"}`
+	if o.kind then
+		query ..= `&kind={HttpService:UrlEncode(o.kind)}`
+	end
+	if o.search then
+		query ..= `&search={HttpService:UrlEncode(o.search)}`
+	end
+	return self:_request("GET", `/groups/leaderboard?{query}`)
+end
+
+-- Where one group stands ("your guild is #12"); around = how many neighbours above and below.
+-- rank is nil when the group is not on that board (e.g. it has no such number in its data).
+function GameApi.getGroupRank(self: GameApi, groupId: string, by: string, around: number?, kind: string?): GroupRank
+	local query = `by={HttpService:UrlEncode(by)}&around={around or 0}`
+	if kind then
+		query ..= `&kind={HttpService:UrlEncode(kind)}`
+	end
+	return self:_request("GET", `{groupPath(groupId)}/rank?{query}`)
 end
 
 -- changes: { name?, tag?, maxMembers?, defaultRoleId? }

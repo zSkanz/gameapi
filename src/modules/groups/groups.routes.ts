@@ -5,6 +5,7 @@ import { ListQuery, parseBody, parseInput } from '../../core/http/validation';
 import { requireGame, requireIdempotencyKey } from '../../core/http/guards';
 import type { RouteDoc } from '../../core/docs/types';
 import type { GroupsRepository } from './groups.repository';
+import { GroupLeaderboards, LEADERBOARD_CACHE_SECONDS } from './groups.leaderboard';
 import * as S from './groups.schemas';
 
 const P = {
@@ -50,6 +51,49 @@ const pid = (req: FastifyRequest) => req.principal!.id;
 
 /** Mounted by app.ts under /v1/games/:gameId/groups. */
 export function registerGroupRoutes(app: FastifyInstance, repo: GroupsRepository): void {
+  // ---- leaderboards ----
+  const boards = new GroupLeaderboards(app.pg, app.redis);
+  const BY =
+    'by: members | balance:<currency> | item:<itemKey> | data.<field> (a number in the group data, e.g. data.power or data.stats.power; groups without it are left out). ' +
+    'Ties share a rank (1, 2, 2, 4). order=desc (default, biggest first) or asc.';
+  const ENTRY = { rank: 1, groupId: GROUP_EXAMPLE.groupId, kind: 'guild', name: 'Night Raiders', tag: 'NR', leaderId: '123456', memberCount: 42, value: 98000 };
+
+  app.get(
+    '/leaderboard',
+    {
+      preHandler: read,
+      config: doc({
+        summary:
+          `Rank groups by any number. ${BY} Query: ?by=balance:coins&kind=guild&limit=50&offset=0&search=nig ` +
+          `(search filters the page by name prefix; ranks stay the overall ranks). Results may be up to ${LEADERBOARD_CACHE_SECONDS} seconds old.`,
+        params: { gameId: P.gameId },
+        responseExample: { by: 'balance:coins', order: 'desc', kind: 'guild', total: 120, limit: 50, offset: 0, items: [ENTRY, { ...ENTRY, rank: 2, name: 'Iron Wolves', value: 75500 }] },
+      }),
+    },
+    async (req) => {
+      const { gameId } = parseInput(S.GameParams, req.params);
+      return ok(await boards.board(gameId, parseInput(S.LeaderboardQuery, req.query)), req.id);
+    },
+  );
+
+  app.get(
+    '/:groupId/rank',
+    {
+      preHandler: read,
+      config: doc({
+        summary:
+          `Where one group stands on a leaderboard. ${BY} Query: ?by=data.power&kind=guild&around=2 returns the 2 groups above and below too. ` +
+          'rank is null when the group is not on that board.',
+        params: G,
+        responseExample: { by: 'data.power', groupId: GROUP_EXAMPLE.groupId, rank: 12, value: 4400, total: 120, around: [{ ...ENTRY, rank: 11, value: 4410 }, { ...ENTRY, rank: 12, value: 4400 }] },
+      }),
+    },
+    async (req) => {
+      const { gameId, groupId } = parseInput(S.GroupParams, req.params);
+      return ok(await boards.rankOf(gameId, groupId, parseInput(S.RankQuery, req.query)), req.id);
+    },
+  );
+
   // ---- groups ----
   app.post(
     '/',

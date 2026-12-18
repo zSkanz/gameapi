@@ -28,6 +28,7 @@ describe('migrations', () => {
       'core/db/sql/018_panel_access.sql',
       'modules/panel/sql/019_game_webhook_route.sql',
       'modules/images/sql/020_images.sql',
+      'modules/groups/sql/021_group_leaderboards.sql',
     ]);
   });
 

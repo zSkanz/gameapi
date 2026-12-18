@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Coins, Crown, Package, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react';
-import { api, newIdempotencyKey, type Group, type GroupDetail } from '../api';
+import { api, errorMessage, newIdempotencyKey, type Group, type GroupDetail, type GroupLeaderboard, type Paged } from '../api';
 import { useAsync } from '../useAsync';
 import { useDebounced } from '../useDebounced';
 import {
@@ -31,20 +31,43 @@ export function GroupsTab() {
   const [kind, setKind] = useState('');
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
-  const [open, setOpen] = useState<Group | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [by, setBy] = useState('');
   const q = useDebounced(search.trim(), 250);
   const k = useDebounced(kind.trim(), 250);
+  const b = useDebounced(by.trim(), 400);
 
-  const groups = useAsync(
-    (signal) => api.listGroups(gameId, { ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), limit: LIMIT, offset }, signal),
-    [gameId, q, k, offset],
+  const groups = useAsync<Paged<Group> | GroupLeaderboard>(
+    (signal) =>
+      b
+        ? api.groupLeaderboard(gameId, { by: b, ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), limit: LIMIT, offset }, signal)
+        : api.listGroups(gameId, { ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), limit: LIMIT, offset }, signal),
+    [gameId, q, k, b, offset],
   );
+  const isBoard = (d: Paged<Group> | GroupLeaderboard): d is GroupLeaderboard => 'by' in d;
+  const board = b && groups.data && isBoard(groups.data) ? groups.data : null;
+  const list = !b && groups.data && !isBoard(groups.data) ? groups.data : null;
 
   return (
     <div className="stack">
       <div className="row row-wrap">
         <SearchInput value={search} onChange={(v) => { setSearch(v); setOffset(0); }} placeholder="Search by name…" />
         <input className="input" style={{ width: 160 }} value={kind} onChange={(e) => { setKind(e.target.value); setOffset(0); }} placeholder="Kind (guild, clan…)" aria-label="Kind" />
+        <input
+          className="input mono"
+          style={{ width: 220 }}
+          value={by}
+          onChange={(e) => { setBy(e.target.value); setOffset(0); }}
+          placeholder="Rank by: balance:coins, data.power…"
+          aria-label="Rank by"
+          list="rank-by-suggestions"
+        />
+        <datalist id="rank-by-suggestions">
+          <option value="members" />
+          <option value="balance:coins" />
+          <option value="data.power" />
+          <option value="data.level" />
+        </datalist>
         <div className="spacer" />
         {can.groupsWrite ? (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
@@ -58,8 +81,45 @@ export function GroupsTab() {
         {groups.loading ? (
           <LoadingState label="Loading groups…" />
         ) : groups.error ? (
-          <ErrorState error={groups.error} retry={groups.reload} />
-        ) : !groups.data || groups.data.items.length === 0 ? (
+          b ? <EmptyState title="Can't rank by that" msg={`${errorMessage(groups.error)} Examples: members, balance:coins, item:sword, data.power, data.stats.power.`} /> : <ErrorState error={groups.error} retry={groups.reload} />
+        ) : board ? (
+          board.items.length === 0 ? (
+            <EmptyState title="Nobody on this board yet" msg={`No group${k ? ` of kind ${k}` : ''} has a number for ${board.by}.`} />
+          ) : (
+            <>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th className="num" style={{ width: 64 }}>Rank</th>
+                      <th>Group</th>
+                      <th>Kind</th>
+                      <th className="num">{board.by}</th>
+                      <th className="num">Members</th>
+                      <th>Leader</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {board.items.map((g) => (
+                      <tr key={g.groupId} className="row-click" onClick={() => setOpen(g.groupId)}>
+                        <td className="num cell-strong">{g.rank <= 3 ? ['🥇', '🥈', '🥉'][g.rank - 1] : `#${g.rank}`}</td>
+                        <td>
+                          <span className="cell-strong">{g.name}</span>
+                          {g.tag ? <span className="chip" style={{ marginLeft: 6 }}>[{g.tag}]</span> : null}
+                        </td>
+                        <td><span className="badge badge-muted">{g.kind}</span></td>
+                        <td className="num cell-strong">{num(g.value)}</td>
+                        <td className="num">{num(g.memberCount)}</td>
+                        <td className="mono">{g.leaderId}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pager total={board.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
+            </>
+          )
+        ) : !list || list.items.length === 0 ? (
           <EmptyState
             title={q || k ? 'No groups match' : 'No groups yet'}
             msg={q || k ? 'Try another name or kind.' : 'Groups are created by your game through the API, or here.'}
@@ -78,8 +138,8 @@ export function GroupsTab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {groups.data.items.map((g) => (
-                    <tr key={g.groupId} className="row-click" onClick={() => setOpen(g)}>
+                  {list.items.map((g) => (
+                    <tr key={g.groupId} className="row-click" onClick={() => setOpen(g.groupId)}>
                       <td>
                         <span className="cell-strong">{g.name}</span>
                         {g.tag ? <span className="chip" style={{ marginLeft: 6 }}>[{g.tag}]</span> : null}
@@ -100,7 +160,7 @@ export function GroupsTab() {
                 </tbody>
               </table>
             </div>
-            <Pager total={groups.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
+            <Pager total={list.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}
       </div>
@@ -118,7 +178,7 @@ export function GroupsTab() {
       {open ? (
         <GroupDialog
           gameId={gameId}
-          groupId={open.groupId}
+          groupId={open}
           canWrite={can.groupsWrite}
           onClose={() => setOpen(null)}
           onChanged={groups.reload}

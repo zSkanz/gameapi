@@ -421,6 +421,11 @@ export const api = {
   // ---- groups (guilds, clans) ----
   listGroups: (gameId: string, query: { kind?: string; search?: string; limit: number; offset: number }, signal?: AbortSignal) =>
     request<Paged<Group>>('GET', `${game(gameId)}/groups`, { query, ...sig(signal) }),
+  groupLeaderboard: (
+    gameId: string,
+    query: { by: string; kind?: string; search?: string; order?: 'desc' | 'asc'; limit: number; offset: number },
+    signal?: AbortSignal,
+  ) => request<GroupLeaderboard>('GET', `${game(gameId)}/groups/leaderboard`, { query, ...sig(signal) }),
   getGroup: (gameId: string, groupId: string, signal?: AbortSignal) =>
     request<GroupDetail>('GET', grp(gameId, groupId), sig(signal)),
   createGroup: (gameId: string, body: { kind: string; name: string; tag?: string | null; leaderId: string; maxMembers?: number | null }, idempotencyKey: string) =>
@@ -471,6 +476,16 @@ export const api = {
 /** The PNG of a stored image, for <img src>. The session cookie authenticates it. */
 export const imagePreviewUrl = (gameId: string, code: string) => `${BASE}${img_(gameId, code)}/preview.png`;
 const img_ = (gameId: string, code: string) => `/games/${encodeURIComponent(gameId)}/images/${encodeURIComponent(code)}`;
+
+export interface GroupLeaderboard {
+  by: string;
+  order: 'desc' | 'asc';
+  kind: string | null;
+  total: number;
+  limit: number;
+  offset: number;
+  items: { rank: number; groupId: string; kind: string; name: string; tag: string | null; leaderId: string; memberCount: number; value: number }[];
+}
 
 export type ImageStatus = 'pending' | 'approved' | 'rejected';
 export interface ImageInfo {

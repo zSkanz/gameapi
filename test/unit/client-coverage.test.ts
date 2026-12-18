@@ -96,6 +96,8 @@ describe('the Luau client and the server agree', () => {
       ['group promote', 'POST', '/games/x/groups/x/members/x/promote'],
       ['group leader', 'POST', '/games/x/groups/x/leader'],
       ['group inventory', 'GET', '/games/x/groups/x/inventory'],
+      ['group leaderboard', 'GET', '/games/x/groups/leaderboard'],
+      ['group rank', 'GET', '/games/x/groups/x/rank'],
       ['rap sale', 'POST', '/games/x/rap/x/sales'],
       ['rap read', 'GET', '/games/x/rap/x'],
       ['rap batch', 'POST', '/games/x/rap/batch'],
