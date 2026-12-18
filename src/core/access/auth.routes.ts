@@ -33,8 +33,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
     },
     async (req) => {
       const { email, password } = parseBody(LoginBody, req.body);
-      await app.rateLimiter.take(`login:ip:${req.ip}`, env.RATE_LIMIT_LOGIN_PER_MIN);
-      await app.rateLimiter.take(`login:email:${email}`, env.RATE_LIMIT_LOGIN_PER_MIN);
+      await app.rateLimiter.take([`login:ip:${req.ip}`, env.RATE_LIMIT_LOGIN_PER_MIN], [`login:email:${email}`, env.RATE_LIMIT_LOGIN_PER_MIN]);
 
       const r = await app.pg.query(`SELECT * FROM app_user WHERE lower(email) = $1`, [email]);
       const user = r.rows[0];
@@ -117,7 +116,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
       const p = req.principal!;
       if (p.kind !== 'user') throw Errors.validation('Only people have passwords.');
       const { currentPassword, newPassword } = parseBody(ChangePasswordBody, req.body);
-      await app.rateLimiter.take(`login:ip:${req.ip}`, env.RATE_LIMIT_LOGIN_PER_MIN);
+      await app.rateLimiter.take([`login:ip:${req.ip}`, env.RATE_LIMIT_LOGIN_PER_MIN]);
       const r = await app.pg.query(`SELECT password_hash FROM app_user WHERE user_id = $1`, [p.id]);
       if (!r.rows[0] || !(await verifyPassword(currentPassword, r.rows[0].password_hash))) throw Errors.invalidCredentials();
       const hash = await hashPassword(newPassword);

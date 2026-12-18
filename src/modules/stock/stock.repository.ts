@@ -1,4 +1,4 @@
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import { Errors } from '../../core/errors/app-error';
 import { paginate, withTx } from '../../core/db/tx';
 import { fingerprint } from '../../core/idempotency/idempotency';
@@ -61,112 +61,94 @@ export class StockRepository {
     private readonly cache: StockCache,
   ) {}
 
-  /** Claim the idempotency slot. true = first time (apply); false = replay. */
-  private async claim(
-    c: PoolClient,
+  /**
+   * One mutation = ONE SQL statement (autocommit, no BEGIN/COMMIT round trips):
+   *   prev   locks the stock row (FOR UPDATE) and reads its current value
+   *   claim  inserts the ledger row with the computed result; ON CONFLICT on
+   *          (game_id, stock_key, event_id) makes a retried Idempotency-Key a no-op
+   *   upd    writes the new value only when the claim succeeded
+   * Concurrent requests on the same key queue on the row lock and each re-reads the latest
+   * value, so the stock can never go below 0 and a replay can never apply twice. The row
+   * lock is held for a single statement, which is what lets one hot key take thousands of
+   * purchases per second.
+   */
+  private async mutate(
     gameId: string,
     stockKey: string,
     eventId: string,
-    op: string,
+    op: 'decrease' | 'adjust' | 'set_max',
     requested: number,
     fp: string,
     actorId: string,
-  ): Promise<boolean> {
-    const res = await c.query(
-      `INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, fingerprint, api_key_id)
-       VALUES ($1, $2, $3, $4, $5, 0, 0, $6, $7)
-       ON CONFLICT (game_id, stock_key, event_id) DO NOTHING
-       RETURNING id`,
-      [eventId, gameId, stockKey, op, requested, fp, actorId],
-    );
-    return (res.rowCount ?? 0) > 0;
-  }
-
-  /** Stored result of a prior mutation; 422 if the same key was reused with another payload. */
-  private async replay(c: PoolClient, gameId: string, stockKey: string, eventId: string, fp: string) {
-    const r = await c.query(
-      `SELECT applied, new_value, fingerprint FROM stock_ledger WHERE game_id=$1 AND stock_key=$2 AND event_id=$3`,
-      [gameId, stockKey, eventId],
+  ): Promise<{ found: boolean; replay: boolean; oldValue: number; newValue: number; applied: number; max: number }> {
+    const next =
+      op === 'decrease'
+        ? 'GREATEST(0, prev.old_value - $3)'
+        : op === 'adjust'
+          ? 'LEAST(GREATEST(0, prev.old_value + $3), prev.max)'
+          : 'LEAST(prev.old_value, $3)';
+    const newMax = op === 'set_max' ? '$3' : 'prev.max';
+    const r = await this.pg.query(
+      `WITH prev AS (
+         SELECT current_stock AS old_value, max_stock AS max FROM stock
+         WHERE game_id = $1 AND stock_key = $2 FOR UPDATE
+       ), calc AS (
+         SELECT old_value, max, ${next}::bigint AS new_value, ${newMax}::bigint AS new_max FROM prev
+       ), claim AS (
+         INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, fingerprint, api_key_id)
+         SELECT $4, $1, $2, $5, $3, calc.new_value - calc.old_value, calc.new_value, $6, $7 FROM calc
+         ON CONFLICT (game_id, stock_key, event_id) DO NOTHING
+         RETURNING applied, new_value
+       ), upd AS (
+         UPDATE stock s SET current_stock = calc.new_value, max_stock = calc.new_max, updated_at = now()
+         FROM calc, claim
+         WHERE s.game_id = $1 AND s.stock_key = $2
+         RETURNING s.current_stock
+       )
+       SELECT calc.old_value, calc.new_value, calc.new_max, (SELECT count(*) FROM claim) AS claimed, (SELECT count(*) FROM upd) AS updated
+       FROM calc`,
+      [gameId, stockKey, requested, eventId, op, fp, actorId],
     );
     const row = r.rows[0];
-    if (row.fingerprint && fp && row.fingerprint !== fp) throw Errors.idempotencyKeyReused();
-    return { applied: Number(row.applied), newValue: Number(row.new_value) };
-  }
-
-  private async fill(c: PoolClient, gameId: string, stockKey: string, eventId: string, applied: number, newValue: number) {
-    await c.query(`UPDATE stock_ledger SET applied=$4, new_value=$5 WHERE game_id=$1 AND stock_key=$2 AND event_id=$3`, [
-      gameId,
-      stockKey,
-      eventId,
-      applied,
-      newValue,
-    ]);
+    if (!row) return { found: false, replay: false, oldValue: 0, newValue: 0, applied: 0, max: 0 };
+    if (Number(row.claimed) === 0) {
+      // Replay: return what the first request stored; 422 if the payload differs.
+      const prev = await this.pg.query(
+        `SELECT l.applied, l.new_value, l.fingerprint, s.max_stock FROM stock_ledger l
+         JOIN stock s ON s.game_id = l.game_id AND s.stock_key = l.stock_key
+         WHERE l.game_id = $1 AND l.stock_key = $2 AND l.event_id = $3`,
+        [gameId, stockKey, eventId],
+      );
+      const p = prev.rows[0];
+      if (p.fingerprint && p.fingerprint !== fp) throw Errors.idempotencyKeyReused();
+      return { found: true, replay: true, oldValue: Number(p.new_value) - Number(p.applied), newValue: Number(p.new_value), applied: Number(p.applied), max: Number(p.max_stock) };
+    }
+    const oldValue = Number(row.old_value);
+    const newValue = Number(row.new_value);
+    return { found: true, replay: false, oldValue, newValue, applied: newValue - oldValue, max: Number(row.new_max) };
   }
 
   // ---------------------------------------------------------------- decrease
   async decrease(gameId: string, stockKey: string, amount: number, eventId: string, actorId: string): Promise<DecreaseResult> {
     const fp = fingerprint(gameId, stockKey, 'decrease', { amount });
-    const result = await withTx(this.pg, async (c) => {
-      if (!(await this.claim(c, gameId, stockKey, eventId, 'decrease', amount, fp, actorId))) {
-        const p = await this.replay(c, gameId, stockKey, eventId, fp);
-        const decremented = -p.applied;
-        stockOperations.labels('decrease', 'replayed').inc();
-        return { gameId, stockKey, requested: amount, decremented, stock: p.newValue, clamped: decremented < amount };
-      }
-      const upd = await c.query(
-        `WITH prev AS (
-           SELECT current_stock AS old_value FROM stock WHERE game_id=$1 AND stock_key=$2 FOR UPDATE
-         )
-         UPDATE stock s SET current_stock = GREATEST(0, prev.old_value - $3), updated_at = now()
-         FROM prev WHERE s.game_id=$1 AND s.stock_key=$2
-         RETURNING prev.old_value AS old_value, s.current_stock AS new_value`,
-        [gameId, stockKey, amount],
-      );
-      if (upd.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
-      const oldValue = Number(upd.rows[0].old_value);
-      const newValue = Number(upd.rows[0].new_value);
-      const decremented = oldValue - newValue;
-      await this.fill(c, gameId, stockKey, eventId, -decremented, newValue);
-      stockOperations.labels('decrease', decremented < amount ? 'clamped' : 'ok').inc();
-      return { gameId, stockKey, requested: amount, decremented, stock: newValue, clamped: decremented < amount };
-    });
-    await this.cache.invalidate(gameId, stockKey);
-    return result;
+    const m = await this.mutate(gameId, stockKey, eventId, 'decrease', amount, fp, actorId);
+    if (!m.found) throw StockErrors.keyNotFound(gameId, stockKey);
+    const decremented = -m.applied;
+    stockOperations.labels('decrease', m.replay ? 'replayed' : decremented < amount ? 'clamped' : 'ok').inc();
+    if (!m.replay) await this.cache.invalidate(gameId, stockKey);
+    return { gameId, stockKey, requested: amount, decremented, stock: m.newValue, clamped: decremented < amount };
   }
 
   // ---------------------------------------------------------------- adjust
   async adjust(gameId: string, stockKey: string, delta: number, eventId: string, actorId: string): Promise<AdjustResult> {
     const fp = fingerprint(gameId, stockKey, 'adjust', { delta });
-    const result = await withTx(this.pg, async (c) => {
-      if (!(await this.claim(c, gameId, stockKey, eventId, 'adjust', delta, fp, actorId))) {
-        const p = await this.replay(c, gameId, stockKey, eventId, fp);
-        const cur = await c.query(`SELECT max_stock FROM stock WHERE game_id=$1 AND stock_key=$2`, [gameId, stockKey]);
-        const max = Number(cur.rows[0]?.max_stock ?? 0);
-        stockOperations.labels('adjust', 'replayed').inc();
-        return { gameId, stockKey, delta, applied: p.applied, stock: p.newValue, max, clamped: p.applied !== delta && delta < 0, capped: p.applied !== delta && delta > 0 };
-      }
-      const upd = await c.query(
-        `WITH prev AS (
-           SELECT current_stock AS old_value, max_stock AS max FROM stock WHERE game_id=$1 AND stock_key=$2 FOR UPDATE
-         )
-         UPDATE stock s SET current_stock = LEAST(GREATEST(0, prev.old_value + $3), prev.max), updated_at = now()
-         FROM prev WHERE s.game_id=$1 AND s.stock_key=$2
-         RETURNING prev.old_value AS old_value, s.current_stock AS new_value, prev.max AS max`,
-        [gameId, stockKey, delta],
-      );
-      if (upd.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
-      const oldValue = Number(upd.rows[0].old_value);
-      const newValue = Number(upd.rows[0].new_value);
-      const max = Number(upd.rows[0].max);
-      const applied = newValue - oldValue;
-      await this.fill(c, gameId, stockKey, eventId, applied, newValue);
-      const clamped = newValue === 0 && oldValue + delta < 0;
-      const capped = newValue === max && oldValue + delta > max;
-      stockOperations.labels('adjust', clamped ? 'clamped' : capped ? 'capped' : 'ok').inc();
-      return { gameId, stockKey, delta, applied, stock: newValue, max, clamped, capped };
-    });
-    await this.cache.invalidate(gameId, stockKey);
-    return result;
+    const m = await this.mutate(gameId, stockKey, eventId, 'adjust', delta, fp, actorId);
+    if (!m.found) throw StockErrors.keyNotFound(gameId, stockKey);
+    const clamped = delta < 0 && m.applied !== delta;
+    const capped = delta > 0 && m.applied !== delta;
+    stockOperations.labels('adjust', m.replay ? 'replayed' : clamped ? 'clamped' : capped ? 'capped' : 'ok').inc();
+    if (!m.replay) await this.cache.invalidate(gameId, stockKey);
+    return { gameId, stockKey, delta, applied: m.applied, stock: m.newValue, max: m.max, clamped, capped };
   }
 
   // ---------------------------------------------------------------- get (get-or-create)
@@ -225,30 +207,11 @@ export class StockRepository {
   // ---------------------------------------------------------------- set-max
   async setMax(gameId: string, stockKey: string, targetMax: number, eventId: string, actorId: string): Promise<SetMaxResult> {
     const fp = fingerprint(gameId, stockKey, 'set-max', { targetStockMax: targetMax });
-    const result = await withTx(this.pg, async (c) => {
-      if (!(await this.claim(c, gameId, stockKey, eventId, 'set_max', targetMax, fp, actorId))) {
-        const p = await this.replay(c, gameId, stockKey, eventId, fp);
-        stockOperations.labels('set_max', 'replayed').inc();
-        return { gameId, stockKey, max: targetMax, stock: p.newValue, stockClamped: p.applied < 0 };
-      }
-      const upd = await c.query(
-        `WITH prev AS (
-           SELECT current_stock AS old_value FROM stock WHERE game_id=$1 AND stock_key=$2 FOR UPDATE
-         )
-         UPDATE stock s SET max_stock = $3, current_stock = LEAST(prev.old_value, $3), updated_at = now()
-         FROM prev WHERE s.game_id=$1 AND s.stock_key=$2
-         RETURNING prev.old_value AS old_value, s.current_stock AS new_value`,
-        [gameId, stockKey, targetMax],
-      );
-      if (upd.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
-      const oldStock = Number(upd.rows[0].old_value);
-      const stock = Number(upd.rows[0].new_value);
-      await this.fill(c, gameId, stockKey, eventId, stock - oldStock, stock);
-      stockOperations.labels('set_max', 'ok').inc();
-      return { gameId, stockKey, max: targetMax, stock, stockClamped: oldStock > targetMax };
-    });
-    await this.cache.invalidate(gameId, stockKey);
-    return result;
+    const m = await this.mutate(gameId, stockKey, eventId, 'set_max', targetMax, fp, actorId);
+    if (!m.found) throw StockErrors.keyNotFound(gameId, stockKey);
+    stockOperations.labels('set_max', m.replay ? 'replayed' : 'ok').inc();
+    if (!m.replay) await this.cache.invalidate(gameId, stockKey);
+    return { gameId, stockKey, max: targetMax, stock: m.newValue, stockClamped: m.applied < 0 };
   }
 
   // ---------------------------------------------------------------- pure read

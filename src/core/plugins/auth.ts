@@ -30,7 +30,7 @@ export async function authPlugin(app: FastifyInstance): Promise<void> {
     const token = presentedToken(req);
     const principal = token ? await service.resolve(token) : null;
     if (!principal) {
-      await app.rateLimiter.take(`authfail:${req.ip}`, app.config.env.RATE_LIMIT_AUTH_FAIL_PER_MIN);
+      await app.rateLimiter.take([`authfail:${req.ip}`, app.config.env.RATE_LIMIT_AUTH_FAIL_PER_MIN]);
       throw Errors.unauthenticated();
     }
     req.principal = principal;

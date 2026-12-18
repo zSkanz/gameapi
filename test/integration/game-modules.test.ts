@@ -43,6 +43,26 @@ describe.skipIf(!DB_URL)('stock + serial (real Postgres + Redis)', () => {
     expect(c.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 
+  it('adjust and set-max clamp, report and replay correctly', async () => {
+    await call(app, 'POST', `${G}/stock/gems/get`, { token: ROOT_KEY, body: { expectedStock: 100 } });
+    const dec = await call(app, 'POST', `${G}/stock/gems/decrease`, { token: ROOT_KEY, body: { amount: 30 }, idem: idem() });
+    expect(dec.body.data).toMatchObject({ stock: 70 });
+    const key = idem();
+    const up = await call(app, 'POST', `${G}/stock/gems/adjust`, { token: ROOT_KEY, body: { delta: 50 }, idem: key });
+    expect(up.body.data).toMatchObject({ applied: 30, stock: 100, max: 100, capped: true, clamped: false });
+    const again = await call(app, 'POST', `${G}/stock/gems/adjust`, { token: ROOT_KEY, body: { delta: 50 }, idem: key });
+    expect(again.body.data).toEqual(up.body.data);
+    const down = await call(app, 'POST', `${G}/stock/gems/adjust`, { token: ROOT_KEY, body: { delta: -500 }, idem: idem() });
+    expect(down.body.data).toMatchObject({ applied: -100, stock: 0, clamped: true });
+    await call(app, 'POST', `${G}/stock/gems/adjust`, { token: ROOT_KEY, body: { delta: 80 }, idem: idem() });
+    const sm = await call(app, 'POST', `${G}/stock/gems/set-max`, { token: ROOT_KEY, body: { targetStockMax: 40 }, idem: idem() });
+    expect(sm.body.data).toMatchObject({ max: 40, stock: 40, stockClamped: true });
+    const r = await call(app, 'GET', `${G}/stock/gems`, { token: ROOT_KEY });
+    expect(r.body.data).toMatchObject({ stock: 40, max: 40 });
+    const nf = await call(app, 'POST', `${G}/stock/nope/decrease`, { token: ROOT_KEY, body: { amount: 1 }, idem: idem() });
+    expect(nf.body.error.code).toBe('STOCK_KEY_NOT_FOUND');
+  });
+
   it('never oversells under 200 concurrent purchases', async () => {
     await call(app, 'POST', `${G}/stock/conc/get`, { token: ROOT_KEY, body: { expectedStock: 50 } });
     const results = await Promise.all(
@@ -76,7 +96,7 @@ describe.skipIf(!DB_URL)('stock + serial (real Postgres + Redis)', () => {
   });
 
   it('enforces the per-game key quota', async () => {
-    await app.pg.query(`UPDATE game SET max_keys = 4 WHERE game_id = 'g1'`); // sword, conc, ed-stock exist
+    await app.pg.query(`UPDATE game SET max_keys = 5 WHERE game_id = 'g1'`); // sword, gems, conc, ed-stock exist
     const a = await call(app, 'POST', `${G}/stock/k4/get`, { token: ROOT_KEY, body: { expectedStock: 1 } });
     expect(a.status).toBe(200);
     const b = await call(app, 'POST', `${G}/stock/k5/get`, { token: ROOT_KEY, body: { expectedStock: 1 } });
@@ -118,5 +138,31 @@ describe.skipIf(!DB_URL)('stock + serial (real Postgres + Redis)', () => {
     const issue = j.body.data.endpoints.find((e: { path: string }) => e.path.endsWith('/serial/:serialKey/issue'));
     expect(issue.roblox).toContain('const HttpService');
     expect(issue.roblox).not.toContain('Content-Type'); // no body -> no JSON header
+  });
+});
+
+describe.skipIf(!DB_URL)('rate limiting', () => {
+  let app: FastifyInstance;
+  beforeAll(async () => {
+    app = await setup({ RATE_LIMIT_KEY_PER_MIN: 5, RATE_LIMIT_AUTH_FAIL_PER_MIN: 3 });
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('answers 429 with Retry-After past the per-key limit', async () => {
+    const codes: number[] = [];
+    for (let i = 0; i < 7; i++) codes.push((await call(app, 'GET', '/v1/games', { token: ROOT_KEY })).status);
+    expect(codes.slice(0, 5)).toEqual([200, 200, 200, 200, 200]);
+    const last = await call(app, 'GET', '/v1/games', { token: ROOT_KEY });
+    expect(last.status).toBe(429);
+    expect(Number(last.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('cuts off repeated failed authentication from one IP', async () => {
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++) codes.push((await call(app, 'GET', '/v1/me', { token: `wrong-${i}` })).status);
+    expect(codes.slice(0, 3)).toEqual([401, 401, 401]);
+    expect(codes[4]).toBe(429);
   });
 });

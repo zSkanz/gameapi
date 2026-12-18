@@ -26,7 +26,7 @@ if exist ".env" (
   echo   .env already exists - keeping it.
 ) else (
   copy /y ".env.example" ".env" >nul
-  echo   .env created from .env.example - REMEMBER to set API_KEYS before running.
+  echo   .env created from .env.example - REMEMBER to set API_KEYS and POSTGRES_PASSWORD.
 )
 echo.
 
@@ -39,6 +39,7 @@ echo ============================================
 echo   Done! Next steps:
 echo     - Local dev (needs Postgres + Redis):  npm run dev
 echo     - Everything via Docker:               docker compose up --build
+echo     - First admin:                         npm run create-admin -- --email you@studio.com
 echo ============================================
 echo.
 pause

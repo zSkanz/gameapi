@@ -5,9 +5,15 @@
 }
 
 {$DOMAIN} {
-	# Never expose internal metrics publicly.
-	@metrics path /metrics
+	# Never expose internal metrics publicly (the API also answers /metrics/ with a slash).
+	@metrics path /metrics /metrics/*
 	respond @metrics 404
+
+	request_body {
+		max_size 16KB
+	}
+
+	encode zstd gzip
 
 	reverse_proxy {
 		# Dynamic discovery of api replicas via Docker DNS (scales/rolls without editing this).
@@ -17,18 +23,16 @@
 			refresh 5s
 		}
 		lb_policy least_conn
-		health_uri /ready
-		health_interval 5s
 		lb_try_duration 5s
 		fail_duration 10s
-	}
-
-	request_body {
-		max_size 16KB
+		health_uri /ready
+		health_interval 5s
 	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
 		-Server
 	}
 }

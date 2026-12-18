@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import type { AppConfig } from './config/env';
 import { registerErrorHandler, frameworkErrors } from './core/plugins/error-handler';
 import { httpHooksPlugin } from './core/plugins/http-hooks';
@@ -32,6 +32,11 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     genReqId: () => randomUUID(),
     routerOptions: { ignoreTrailingSlash: true, maxParamLength: 200 },
     frameworkErrors,
+    // Probes are hit every few seconds by Caddy/Docker: never log them. LOG_REQUESTS=false
+    // silences per-request lines under heavy traffic (errors are still logged).
+    logController: new LogController({
+      disableRequestLogging: (req) => !config.env.LOG_REQUESTS || req.url === '/health' || req.url === '/ready',
+    }),
   });
 
   app.decorate('config', config);

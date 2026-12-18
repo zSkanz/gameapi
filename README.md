@@ -1,169 +1,167 @@
 # GameApi
 
-A generic, high-concurrency HTTP resource API for Roblox games. Many game servers call it
-concurrently; every mutation is atomic and exactly-once. First module: **Limited Stock**.
+HTTP API for Roblox game servers and the people who run them. Many game servers call it at
+once; every mutation is atomic and exactly-once. Modules: **Limited Stock** and **Serial
+numbers**. Access is organised in **projects** (each groups games, people and API keys) with
+**roles per project** and **global roles**.
 
-- **Runtime:** TypeScript + Fastify (Node 22)
-- **Datastore:** PostgreSQL — the single source of truth. Every mutation is atomic via one
-  SQL statement (row-locked read-modify-write), fully typed in TS, no Lua. Redis is used
-  only as the rate limiter.
-- **Deploy:** Docker Compose on a dedicated VPS
+- **Runtime:** TypeScript + Fastify 5 (Node 22)
+- **Datastore:** PostgreSQL is the single source of truth. Redis holds the rate limiter and
+  a few-seconds read cache (disposable).
+- **Deploy:** Docker Compose (API replicas behind Caddy, optional PgBouncer)
+- **Reference:** open **`/docs`** on a running API (JSON at `/docs.json`), generated from the code.
+- **Design:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-> Note: `ARCHITECTURE.md` describes the original Redis-Lua-primary design; the shipped
-> scaffold pivoted to **Postgres as the single source of truth** (typed SQL, zero Lua).
-> This README is the accurate reference for the code.
+## Quick setup
 
-## Quick setup (one command)
-
-Fresh clone? Run the bootstrap script — it checks Node, installs dependencies, creates
-`.env` from the template, and builds the project:
-
-- **Windows:** double-click `setup.cmd` (or run `.\setup.cmd`)
-- **Linux / macOS:** `./setup.sh`
-
-Then set `API_KEYS` in the generated `.env` and start the stack — either Docker (below) or
-`npm run dev`. (Production doesn't need this — the Docker image builds everything itself.)
-
-## Quickstart (Docker)
+- **Windows:** `setup.cmd` · **Linux / macOS:** `./setup.sh` (installs, creates `.env`, builds)
 
 ```bash
-cp .env.example .env          # then set API_KEYS to a real value
-docker compose up --build     # postgres + redis + api (:3000)
+cp .env.example .env              # set API_KEYS and POSTGRES_PASSWORD
+docker compose up --build         # postgres + redis + api on http://localhost:3000
 ```
 
-Migrations run automatically at API boot (advisory-locked). The API listens on
-`http://localhost:3000` (dev publishes the port via `docker-compose.override.yml`).
-
-**Production** (multiple API replicas behind Caddy, no public API port):
+Migrations run automatically at boot (advisory-locked). Then create the first person with
+full access:
 
 ```bash
-API_REPLICAS=6 docker compose -f docker-compose.yml --profile prod up -d --build
+# Docker
+docker compose run --rm -e ADMIN_PASSWORD='a-long-password' api node dist/cli/create-admin.js --email you@studio.com --name "You"
+# local dev
+ADMIN_PASSWORD='a-long-password' npm run create-admin -- --email you@studio.com --name "You"
 ```
 
-The `-f docker-compose.yml` skips the dev override, so the API runs `API_REPLICAS`
-replicas with no host port — Caddy discovers them via Docker DNS and load-balances. Use
-`ops/deploy.sh <tag>` for a health-gated rolling deploy.
+## Access model
 
-**Scaling knobs:** `API_REPLICAS` (containers behind Caddy) and/or `CLUSTER_WORKERS` (fork
-N Node workers per container) to use all cores; `READ_CACHE_TTL_SECONDS` (short Redis read
-cache so heavy polling skips Postgres); `POST /batch` (read many keys in one call). At high
-replica counts add **PgBouncer** (transaction mode) between the API and Postgres and point
-`DATABASE_URL` at it, so the replicas share a small pool of PG connections.
+```
+project ──< game                  a project groups games (each game has a global gameId)
+project ──< member >── user       one role per person per project
+user ──< global role              global roles apply to every project
+project ──< api key               keys for game servers, with an explicit permission list
+```
 
-## Quickstart (local dev)
+| Credential | Header | Reach |
+|---|---|---|
+| Root key (`API_KEYS` in env) | `X-Api-Key` or `Authorization: Bearer` | Everything. For bootstrap and trusted automation. |
+| Project API key (`gk_…`) | `X-Api-Key` | Only its project, only its permissions. Use this in Roblox. |
+| Person (`gs_…` from `POST /v1/auth/login`) | `Authorization: Bearer` | Global roles + their role in each project. |
+
+**System roles.** Project: `owner` (everything, `*`), `admin` (everything but owner powers),
+`developer` (game data read/write, project read), `viewer` (read-only). Global:
+`super_admin` (`*`), `auditor` (read everything). Custom roles can be created per project
+(`/v1/projects/:projectId/roles`) or globally (`/v1/roles`); the permission catalog is at
+`GET /v1/permissions`.
+
+**Guarantees.** Nobody can grant a permission they don't hold (roles, members, API keys,
+global roles). A project always keeps at least one owner. Callers that can't see a project
+get `404`, so ids can't be probed. Every admin change is written to an audit log.
+Revocations and role changes apply at once on the replica that made them and within
+`AUTH_CACHE_TTL_SECONDS` (30 s) on the others.
+
+### Typical flow
 
 ```bash
-npm install
-# point .env REDIS_URL / DATABASE_URL at local instances, then:
-npm run migrate:dev           # apply SQL migrations
-npm run dev                   # API with reload
+API=http://localhost:3000
+TOKEN=$(curl -s -X POST $API/v1/auth/login -H 'content-type: application/json' \
+  -d '{"email":"you@studio.com","password":"a-long-password"}' | jq -r .data.token)
+H=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json')
+
+curl -s -X POST $API/v1/projects "${H[@]}" -d '{"projectId":"studio-x","name":"Studio X"}'
+curl -s -X POST $API/v1/projects/studio-x/games "${H[@]}" -d '{"gameId":"sword-sim","name":"Sword Sim"}'
+curl -s -X POST $API/v1/users "${H[@]}" -d '{"email":"ana@studio.com","name":"Ana","password":"another-long-pass"}'
+curl -s -X POST $API/v1/projects/studio-x/members "${H[@]}" -d '{"email":"ana@studio.com","roleId":"project:developer"}'
+# key for the game servers (the full key is shown ONCE)
+curl -s -X POST $API/v1/projects/studio-x/api-keys "${H[@]}" \
+  -d '{"name":"sword-sim servers","permissions":["stock:read","stock:write","serial:read","serial:write"]}'
 ```
 
-## Authentication
+## Game endpoints
 
-Every request (except `/health`, `/ready`, `/degraded`, `/metrics`) requires the API key:
-
-```
-X-Api-Key: <one of API_KEYS>
-```
-
-Mutations (`decrease`, `adjust`, `set-max`) additionally require an idempotency key that the
-game generates **once per logical action** and reuses on every retry:
-
-```
-Idempotency-Key: <^[A-Za-z0-9_-]{8,128}$>
-```
-
-## Endpoints
-
-**Live, auto-generated reference:** open **`GET /docs`** in a browser (machine-readable at
-`GET /docs.json`). It builds itself from the registered routes — any new module/route shows
-up automatically, with request-body schemas derived from the zod schemas.
-
-Base: `/v1/games/{gameId}/stock/{stockKey}`
+All under `/v1/games/{gameId}/…`. Mutations need an `Idempotency-Key`
+(`^[A-Za-z0-9_-]{8,128}$`) generated **once per logical action** and reused on retries.
 
 | Method & path | Purpose |
 |---|---|
-| `POST .../get` | Get current stock; get-or-create seeding `expectedStock` (sets `stock` and `max`) |
-| `POST .../decrease` | Atomically subtract `amount`, clamp at 0 |
-| `POST .../adjust` | Signed `delta`; clamp at 0 (floor) and at the record's `max` (ceiling) |
-| `POST .../set-max` | Set the per-record ceiling `targetStockMax`; lowering clamps stock down |
-| `GET .../` | Pure read (no create) |
+| `POST stock/{key}/get` | Read; with `expectedStock`, get-or-create (seeds `stock` and `max`) |
+| `POST stock/{key}/decrease` | Subtract `amount`, clamped at 0 |
+| `POST stock/{key}/adjust` | Signed `delta`, clamped at 0 and at the record's `max` |
+| `POST stock/{key}/set-max` | Set the ceiling; lowering it clamps stock down |
+| `GET stock/{key}` · `POST stock/batch` · `GET stock` | Read one, up to 100, or list |
+| `POST serial/{key}/get` | Create an issuer (`start`, optional `max`, optional linked `stockKey`) |
+| `POST serial/{key}/issue` | Next unique number, exactly-once; a linked stock loses one unit |
+| `GET serial/{key}` · `GET serial` | Read one or list |
 
-### Examples
-
-```bash
-KEY=dev_key_change_me_min_32_chars_00000000
-BASE=http://localhost:3000/v1/games/sword-sim/stock/excalibur
-
-# get-or-create with 1000 (seeds stock=1000, max=1000)
-curl -sX POST "$BASE/get" -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -d '{"expectedStock":1000}'
-
-# a purchase of 10 (reuse the SAME Idempotency-Key on any retry)
-curl -sX POST "$BASE/decrease" -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -H 'idempotency-key: purchase-abc-123' -d '{"amount":10}'
-
-# restock +250 (caps at max)
-curl -sX POST "$BASE/adjust" -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -H 'idempotency-key: restock-xyz-9' -d '{"delta":250}'
-
-# lower the ceiling to 500 (clamps current stock down to 500 if above)
-curl -sX POST "$BASE/set-max" -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -H 'idempotency-key: setmax-1' -d '{"targetStockMax":500}'
-
-# read
-curl -s "$BASE" -H "x-api-key: $KEY"
-```
-
-Every response uses the standard envelope:
-
-```json
-{ "ok": true, "data": { "...": "..." }, "meta": { "requestId": "…", "timestamp": "…" } }
-```
-
-## Serial numbers (unique numbering)
-
-A second module issues **unique sequential numbers** (edition/serial numbers) under
-`/v1/games/{gameId}/serial/{serialKey}`. Create an issuer with `POST .../get`
-(`{ start?, max?, stockKey? }`), then `POST .../issue` (needs an `Idempotency-Key`) to
-atomically claim the next number (exactly-once — a retry replays the same number). Three modes:
-
-- **Infinite** — no `max`, no `stockKey`: counts up from `start` forever.
-- **Capped** — `max` set: issues `start..max`, then `409 SERIAL_EXHAUSTED`.
-- **Stock-linked** — `stockKey` set: each issue also decrements that stock; `0` → exhausted
-  (e.g. a stock of 100 unique items → issuing a number also consumes one unit, atomically).
-
-`GET .../serial/{serialKey}` reads state (start, next, issued, remaining); `GET .../serial`
-lists all issuers. Full auto-generated reference is at `/docs`.
+Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and
+429/503 send `Retry-After`.
 
 ## Roblox client
 
-A ready-to-use ModuleScript is in [clients/roblox/GameApiClient.lua](clients/roblox/GameApiClient.lua).
-It generates the idempotency GUID once per purchase and retries safely.
+[clients/roblox/GameApiClient.lua](clients/roblox/GameApiClient.lua) is a strict-mode Luau
+ModuleScript (`const`, exported types, string interpolation). It reads the key from the
+Secrets Store (`HttpService:GetSecret`), generates each Idempotency-Key once per action,
+retries network errors, 429 and 5xx with exponential backoff + jitter (honouring
+`Retry-After`), and raises a typed `ApiError` table otherwise.
 
-## Adding a new resource module
+```lua
+const GameApi = require(game.ServerScriptService.GameApiClient)
+const api = GameApi.new({
+	baseUrl = "https://api.yourgame.com",
+	apiKey = game:GetService("HttpService"):GetSecret("gameapi_key"),
+	gameId = "sword-sim",
+})
+api:getOrCreate("excalibur", 1000)
+const ok, result = pcall(api.decrease, api, "excalibur", 1)
+```
 
-Drop `src/modules/<name>/` with the 4-part shape (`schemas` → `routes` → `service` →
-`repository`), its own `lua/` and `sql/`, then add it to `MODULES` in [src/app.ts](src/app.ts).
-Autoloaded migrations pick up its `sql/`. No other core changes.
+## Scale
 
-## Scripts
+- **Purchases are one SQL statement.** Lock, idempotency claim, ledger row and update happen
+  in a single autocommit statement, so a hot item's row lock is held for microseconds.
+  Measured on a 4-vCPU box shared by API, Postgres, Redis and the load generator (one Node
+  process, `scripts/loadtest.mjs`): one hot key **~1,700 purchases/s** (was ~520 before this
+  change), 1,000 keys ~3,700/s, cached reads ~9,500/s, zero oversell.
+- **Scale out:** `API_REPLICAS` (containers behind Caddy) and/or `CLUSTER_WORKERS` (Node
+  workers per container). Past ~10 processes, enable PgBouncer: `docker compose --profile
+  pgbouncer up` and `DB_HOST=pgbouncer`. Keep `replicas × workers × PG_POOL_MAX` under
+  `PG_MAX_CONNECTIONS` when connecting directly.
+- **Cheap hot path:** credentials and game status are cached in-process (30 s / 5 s), the
+  rate limiter costs one Redis round trip, reads are served from a 3 s Redis cache that
+  every write invalidates, `LOG_REQUESTS=false` drops per-request logs.
+- **Load test:** `node scripts/loadtest.mjs http://localhost:3000 <rootKey> 20 200`.
+
+## Production
+
+```bash
+API_REPLICAS=6 docker compose -f docker-compose.yml --profile prod up -d --build
+./ops/deploy.sh <image-tag>        # pull, migrate, health-gated rolling restart
+```
+
+`--profile prod` adds Caddy (TLS, load balancing, `/metrics` blocked) and `pg-backup`
+(daily `pg_dump`, 14-day retention). In production the API refuses root keys shorter than
+32 characters.
+
+## Development
 
 | Script | What |
 |---|---|
-| `npm run dev` | API with reload (tsx) |
-| `npm run build` | Clean + compile to `dist/` + copy `.sql` assets |
-| `npm run migrate` / `migrate:dev` | Apply SQL migrations |
+| `npm run dev` | API with reload |
+| `npm run build` | Compile to `dist/` + copy `.sql` assets |
+| `npm run migrate` / `migrate:dev` | Apply migrations |
+| `npm run create-admin` | Bootstrap a super admin |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Unit tests (Vitest) |
+| `npm test` | Unit tests; integration tests too when `TEST_DATABASE_URL` is set |
 
-## Concurrency & idempotency
+Integration tests run against real Postgres and Redis:
 
-Postgres is the single source of truth. Each mutation is an atomic, row-locked
-read-modify-write in one SQL statement (`GREATEST(0, current - $1)` under `FOR UPDATE`), so
-concurrent servers on the same stock key never oversell. Retries are exactly-once via the
-ledger `UNIQUE(game_id, stock_key, event_id)`: a retried `decrease` replays the stored
-result instead of applying twice, and a key reused with a different body is rejected
-(`422 IDEMPOTENCY_KEY_REUSED`). If Postgres is unavailable a mutation returns
-`503 SERVICE_UNAVAILABLE` (retriable) — the Roblox client retries automatically.
+```bash
+TEST_DATABASE_URL=postgres://gameapi:gameapi@localhost:5432/gameapi_test npm test
+```
+
+Migrations live in `src/**/sql/NNN_name.sql` (one global number sequence) and are tracked by
+path + checksum: never edit an applied migration, add a new one.
+
+### Adding a module
+
+Create `src/modules/<name>/` (`schemas`, `routes`, `repository`, `errors`, `sql/`), protect
+each route with `requireGame('<name>:read' | '<name>:write')`, add the permissions to
+`src/core/access/permissions.ts`, and add the module to `MODULES` in `src/app.ts`.

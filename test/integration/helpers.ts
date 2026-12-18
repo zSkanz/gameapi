@@ -16,6 +16,7 @@ export function testConfig(overrides: Partial<AppConfig['env']> = {}): AppConfig
       HOST: '127.0.0.1',
       PORT: 0,
       LOG_LEVEL: 'silent',
+      LOG_REQUESTS: false,
       TRUST_PROXY: false,
       SHUTDOWN_TIMEOUT_MS: 1000,
       BODY_LIMIT_BYTES: 16_384,

@@ -65,6 +65,8 @@ export async function runMigrations(pool: Pool, log: (msg: string) => void = con
 
   const client = await pool.connect();
   try {
+    // Migrations may legitimately run longer than the API's statement timeout.
+    await client.query('SET statement_timeout = 0');
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
     await client.query(
       `CREATE TABLE IF NOT EXISTS schema_migrations (

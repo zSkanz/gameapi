@@ -1,7 +1,7 @@
 # ---- build stage ----
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY scripts ./scripts
@@ -19,5 +19,7 @@ COPY --from=build /app/dist ./dist
 COPY package.json ./
 USER app
 EXPOSE 3000
-# default command runs the API; the outbox-consumer service overrides this
+# API server. Other entrypoints in the same image:
+#   node dist/migrate.js                     apply migrations
+#   node dist/cli/create-admin.js --email …  bootstrap the first super admin
 CMD ["node", "dist/server.js"]

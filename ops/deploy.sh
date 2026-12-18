@@ -10,16 +10,17 @@ export API_IMAGE_TAG="$TAG"
 
 COMPOSE="docker compose -f docker-compose.yml --profile prod"
 
+# the api service image is ${REGISTRY}/gameapi:${API_IMAGE_TAG}
 $COMPOSE pull api
 
-# run migrations once (advisory-locked; backward-compatible expand/contract)
-$COMPOSE run --rm --no-deps api node dist/migrate.js
+# run migrations once, directly against Postgres (never through PgBouncer: they use a session lock)
+$COMPOSE run --rm --no-deps -e DATABASE_URL=postgres://gameapi@postgres:5432/gameapi api node dist/migrate.js
 
 # health-gated rolling replace of the api replicas (requires the docker-rollout plugin)
 docker rollout -f docker-compose.yml api
 
 # refresh the long-running services
-$COMPOSE up -d --no-deps caddy redis postgres
+$COMPOSE up -d --no-deps caddy redis postgres pg-backup
 
 docker image prune -f
 echo "deploy: ${TAG} live"

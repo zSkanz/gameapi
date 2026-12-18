@@ -1,8 +1,11 @@
 # Dev-runnable stack: `docker compose up --build` boots postgres + redis + api.
-# Postgres is the source of truth; Redis is only the rate limiter. The `caddy` service is
-# production-only (profile: prod). For production also switch postgres to a docker secret
-# and mount ops/postgres/postgresql.conf (WAL archiving).
+# Postgres is the source of truth; Redis holds the rate limiter and a short read cache.
+# Profiles:
+#   prod       caddy (TLS + load balancing across API replicas) and pg-backup (nightly dumps)
+#   pgbouncer  connection pooler for many replicas: also set DB_HOST=pgbouncer in .env
 name: gameapi
+
+x-db-password: &db-password ${POSTGRES_PASSWORD:-gameapi}
 
 services:
   postgres:
@@ -10,8 +13,9 @@ services:
     environment:
       POSTGRES_USER: gameapi
       POSTGRES_DB: gameapi
-      POSTGRES_PASSWORD: gameapi
+      POSTGRES_PASSWORD: *db-password
       TZ: UTC
+    command: ['postgres', '-c', 'max_connections=${PG_MAX_CONNECTIONS:-200}', '-c', 'shared_buffers=${PG_SHARED_BUFFERS:-256MB}']
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,26 +28,54 @@ services:
 
   redis:
     image: redis:7.4-alpine
-    command: ['redis-server', '/usr/local/etc/redis/redis.conf']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # requirepass only when REDIS_PASSWORD is set (the API reads the same variable).
+    command:
+      - sh
+      - -c
+      - 'if [ -n "$$REDIS_PASSWORD" ]; then exec redis-server /usr/local/etc/redis/redis.conf --requirepass "$$REDIS_PASSWORD"; else exec redis-server /usr/local/etc/redis/redis.conf; fi'
     volumes:
       - ./ops/redis.conf:/usr/local/etc/redis/redis.conf:ro
-      - redis_data:/data
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ['CMD-SHELL', 'if [ -n "$$REDIS_PASSWORD" ]; then REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping; else redis-cli ping; fi | grep -q PONG']
       interval: 5s
       timeout: 3s
       retries: 10
     networks: [backend]
     restart: unless-stopped
 
+  pgbouncer:
+    # Pin a version for production (see https://hub.docker.com/r/edoburu/pgbouncer/tags).
+    image: edoburu/pgbouncer:latest
+    profiles: [pgbouncer]
+    environment:
+      DB_HOST: postgres
+      DB_USER: gameapi
+      DB_PASSWORD: *db-password
+      DB_NAME: gameapi
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: ${PGBOUNCER_MAX_CLIENT_CONN:-5000}
+      DEFAULT_POOL_SIZE: ${PGBOUNCER_POOL_SIZE:-60}
+      # node-postgres sends these at connect; the 5 s timeout is set per database instead (migration 004).
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits,statement_timeout
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+    restart: unless-stopped
+
   api:
+    image: ${REGISTRY:-gameapi}/gameapi:${API_IMAGE_TAG:-dev}
     build: .
     env_file: .env
     environment:
       HOST: 0.0.0.0
       PORT: 3000
       REDIS_URL: redis://redis:6379/0
-      DATABASE_URL: postgres://gameapi:gameapi@postgres:5432/gameapi
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      DATABASE_URL: postgres://gameapi@${DB_HOST:-postgres}:5432/gameapi
+      PGPASSWORD: *db-password
     # No published host port: lets us run many replicas behind Caddy (which discovers them
     # via Docker DNS and load-balances). Dev publishes the port via docker-compose.override.yml.
     deploy:
@@ -78,11 +110,30 @@ services:
     networks: [frontend]
     restart: unless-stopped
 
+  pg-backup:
+    image: postgres:16-bookworm
+    profiles: [prod]
+    entrypoint: ['bash', '/ops/backup/entrypoint.sh']
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_USER: gameapi
+      DATABASE_NAME: gameapi
+      PGPASSWORD: *db-password
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      RCLONE_REMOTE: ${RCLONE_REMOTE:-}
+    volumes:
+      - ./ops/backup:/ops/backup:ro
+      - pg_backups:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+    restart: unless-stopped
+
 networks:
   backend:
   frontend:
 
 volumes:
   pg_data:
-  redis_data:
   caddy_data:
+  pg_backups:

@@ -35,6 +35,8 @@ const EnvSchema = z.object({
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /** Log one line per request. Turn off under very high traffic (errors are still logged). */
+  LOG_REQUESTS: boolish.default(true),
   TRUST_PROXY: boolish.default(true),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(16_384),

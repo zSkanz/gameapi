@@ -154,6 +154,10 @@ function endpointCard(e: EndpointDoc): string {
   </article>`;
 }
 
+/** Short sidebar label: drop the prefix every route of the group shares. */
+const navLabel = (path: string): string =>
+  path.replace(/^\/v1\/games\/:gameId\//, '').replace(/^\/v1\/projects\/:projectId/, 'project').replace(/^\/v1/, '') || '/';
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
 const GROUP_INTRO: Record<string, string> = {
@@ -182,7 +186,7 @@ export function renderDocsHtml(endpoints: EndpointDoc[]): string {
         ${eps
           .map(
             (e) =>
-              `<a class="nav-item" href="#${esc(e.id)}" data-target="${esc(e.id)}"><span class="mini m-${esc(e.method.toLowerCase())}">${esc(e.method === 'DELETE' ? 'DEL' : e.method)}</span><span class="nav-path">${esc(e.path.replace(/^\/v1/, ''))}</span></a>`,
+              `<a class="nav-item" href="#${esc(e.id)}" data-target="${esc(e.id)}"><span class="mini m-${esc(e.method.toLowerCase())}">${esc(e.method === 'DELETE' ? 'DEL' : e.method)}</span><span class="nav-path">${esc(navLabel(e.path))}</span></a>`,
           )
           .join('')}
       </div>`,
