@@ -20,6 +20,7 @@ import { stockModule } from './modules/stock';
 import { serialModule } from './modules/serial';
 import { groupsModule } from './modules/groups';
 import { rapModule } from './modules/rap';
+import { imagesModule } from './modules/images';
 import { funnelModule } from './modules/funnel';
 import { robloxModule } from './modules/roblox';
 import { configModule } from './modules/config';
@@ -31,6 +32,7 @@ const MODULES: ResourceModule[] = [
   serialModule,
   groupsModule,
   rapModule,
+  imagesModule,
   funnelModule,
   robloxModule,
   configModule,

@@ -99,6 +99,8 @@ describe('the Luau client and the server agree', () => {
       ['rap sale', 'POST', '/games/x/rap/x/sales'],
       ['rap read', 'GET', '/games/x/rap/x'],
       ['rap batch', 'POST', '/games/x/rap/batch'],
+      ['image load', 'GET', '/games/x/images/x'],
+      ['image info', 'GET', '/games/x/images/x/info'],
     ];
     const uncovered = required.filter(([, method, path]) => !has(method, path)).map(([name]) => name);
     expect(uncovered, 'server endpoint with no way to call it from a game').toEqual([]);

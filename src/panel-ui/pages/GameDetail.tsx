@@ -88,6 +88,7 @@ export function GameDetail() {
         {g.can.keys ? <Tab to="keys" label="API keys" count={g.activeKeys} /> : null}
         {g.can.groups ? <Tab to="groups" label="Groups" /> : null}
         {g.can.rap ? <Tab to="rap" label="RAP" /> : null}
+        {g.can.images ? <Tab to="images" label="Images" /> : null}
         {g.can.funnel ? <Tab to="funnels" label="Funnels" count={g.funnels} /> : null}
         <Tab to="webhook" label="Discord log" />
         {g.can.config ? <Tab to="config" label="Config" count={g.configs} /> : null}
@@ -119,6 +120,6 @@ export interface GameContext {
 /** The game's landing tab: the first one the person's role can open. */
 export function GameIndexRedirect() {
   const { can } = useOutletContext<GameContext>();
-  const to = can.stock ? 'stock' : can.serial ? 'serial' : can.groups ? 'groups' : can.rap ? 'rap' : can.funnel ? 'funnels' : can.config ? 'config' : 'roblox';
+  const to = can.stock ? 'stock' : can.serial ? 'serial' : can.groups ? 'groups' : can.rap ? 'rap' : can.images ? 'images' : can.funnel ? 'funnels' : can.config ? 'config' : 'roblox';
   return <Navigate to={to} replace />;
 }

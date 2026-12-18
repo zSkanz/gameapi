@@ -46,6 +46,8 @@ export interface GameCapabilities {
   groupsWrite: boolean;
   rap: boolean;
   rapWrite: boolean;
+  images: boolean;
+  imagesWrite: boolean;
   projectUpdate: boolean;
   roles: boolean;
   audit: boolean;
@@ -454,7 +456,44 @@ export const api = {
     request<unknown>('POST', `${rap_(gameId, itemKey)}/sales`, { body, idempotencyKey }),
   setRap: (gameId: string, itemKey: string, rap: number) =>
     request<RapItem>('POST', `${rap_(gameId, itemKey)}/set`, { body: { rap } }),
+
+  listImages: (gameId: string, query: { status?: ImageStatus; limit: number; offset: number }, signal?: AbortSignal) =>
+    request<Paged<ImageInfo> & { pending: number }>('GET', `${game(gameId)}/images`, { query, ...sig(signal) }),
+  uploadImage: (gameId: string, body: { data?: string; url?: string; label?: string }) =>
+    request<ImageInfo & { duplicate: boolean }>('POST', `${game(gameId)}/images`, { body }),
+  updateImage: (gameId: string, code: string, body: { status?: ImageStatus; label?: string | null }) =>
+    request<ImageInfo>('PATCH', `${img_(gameId, code)}`, { body }),
+  deleteImage: (gameId: string, code: string) => request<{ deleted: true }>('DELETE', img_(gameId, code)),
+  imageSettings: (gameId: string, signal?: AbortSignal) => request<ImageSettings>('GET', `${game(gameId)}/images/settings`, sig(signal)),
+  putImageSettings: (gameId: string, body: Partial<ImageSettings>) => request<ImageSettings>('PUT', `${game(gameId)}/images/settings`, { body }),
 };
+
+/** The PNG of a stored image, for <img src>. The session cookie authenticates it. */
+export const imagePreviewUrl = (gameId: string, code: string) => `${BASE}${img_(gameId, code)}/preview.png`;
+const img_ = (gameId: string, code: string) => `/games/${encodeURIComponent(gameId)}/images/${encodeURIComponent(code)}`;
+
+export type ImageStatus = 'pending' | 'approved' | 'rejected';
+export interface ImageInfo {
+  code: string;
+  status: ImageStatus;
+  width: number;
+  height: number;
+  bytes: number;
+  uploaderId: string | null;
+  label: string | null;
+  source: string | null;
+  loads: number;
+  lastLoadAt: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+export interface ImageSettings {
+  requireApproval: boolean;
+  maxSize: number;
+  maxImages: number;
+  perUploaderPerDay: number;
+}
 
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 const proj = (projectId: string) => `/admin/projects/${encodeURIComponent(projectId)}`;

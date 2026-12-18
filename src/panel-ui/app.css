@@ -2301,3 +2301,70 @@ a.list-item:hover {
 dialog:focus-visible {
   outline: none;
 }
+
+/* ---- image codes ---- */
+.image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+.image-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.image-tile:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.image-thumb,
+.image-big {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  /* checkerboard, so transparent pixels read as transparent */
+  background: repeating-conic-gradient(rgba(127, 127, 127, 0.18) 0% 25%, transparent 0% 50%) 50% / 16px 16px;
+  overflow: hidden;
+}
+.image-thumb img,
+.image-big img {
+  max-width: 100%;
+  max-height: 100%;
+  image-rendering: pixelated;
+}
+.image-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.image-sub {
+  font-size: var(--text-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.image-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) 1fr;
+  gap: var(--sp-5);
+  align-items: start;
+  padding: var(--sp-5);
+}
+@media (max-width: 640px) {
+  .image-detail {
+    grid-template-columns: 1fr;
+  }
+}

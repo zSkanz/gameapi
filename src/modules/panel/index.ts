@@ -22,6 +22,7 @@ import { registerRoleRoutes } from '../../core/access/roles.routes';
 import { registerUserRoutes } from '../../core/access/users.routes';
 import { groupsModule } from '../groups';
 import { rapModule } from '../rap';
+import { imagesModule } from '../images';
 import type { RouteOptions } from 'fastify';
 
 /**
@@ -78,8 +79,8 @@ export async function panelPlugin(scope: FastifyInstance): Promise<void> {
     registerUserRoutes(admin, '/admin');
   });
 
-  // Groups and RAP: the game-facing modules, mounted at /v1/panel/games/:gameId/{groups,rap}.
-  for (const mod of [groupsModule, rapModule]) {
+  // Groups, RAP and images: the game-facing modules, mounted at /v1/panel/games/:gameId/{groups,rap,images}.
+  for (const mod of [groupsModule, rapModule, imagesModule]) {
     await scope.register(
       async (m) => {
         m.addHook('onRoute', sessionOnly);

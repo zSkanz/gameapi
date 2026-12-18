@@ -26,6 +26,11 @@
 --   api:recordSale("dragon-sword", 1250, 1, tostring(seller.UserId), tostring(buyer.UserId))
 --   const values = api:getRapMany({ "dragon-sword", "golden-crown" })
 --
+--   -- image codes: load a picture by its code, send the buffer to clients, draw it there
+--   -- with ImageCodeLoader (a separate ModuleScript in ReplicatedStorage)
+--   const image = api:getImage("K7M2Q")
+--   drawImage:FireAllClients(image) -- { code, width, height, compressed }
+--
 --   -- live configs (changed from the panel, no republish), same shape as ConfigService
 --   const config = api:getConfigAsync()
 --   config.UpdateAvailable:Connect(function() config:Refresh() end)
@@ -39,6 +44,7 @@
 --   const info = api:getGameInfo()
 
 const HttpService = game:GetService("HttpService")
+const EncodingService = game:GetService("EncodingService")
 const Players = game:GetService("Players")
 
 export type Config = {
@@ -112,6 +118,13 @@ export type RapItem = { itemKey: string, rap: number?, rapExact: number?, salesC
 export type SaleResult = { itemKey: string, price: number, quantity: number, rapBefore: number?, rap: number, rapExact: number, replayed: boolean }
 export type RapDay = { day: string, sales: number, volume: number, averagePrice: number, minPrice: number, maxPrice: number, rap: number }
 
+-- Image codes. compressed is the zstd'd RGBA8 pixels, ready for ImageCodeLoader on a client.
+export type ImageData = { code: string, width: number, height: number, compressed: buffer }
+export type ImageInfo = {
+	code: string, status: "pending" | "approved" | "rejected", width: number, height: number, bytes: number,
+	uploaderId: string?, label: string?, source: string?, loads: number, lastLoadAt: string?, createdAt: string,
+}
+
 -- Funnels. Roblox reads only these three custom fields and ignores anything else; so do we.
 export type CustomFields = { CustomField01: string?, CustomField02: string?, CustomField03: string? }
 -- A player, or a raw UserId. Both accepted everywhere a player is taken.
@@ -170,6 +183,7 @@ export type GameApi = typeof(setmetatable(
 		_funnelQueue: { [string]: FunnelBucket },
 		_lastStepAt: { [string]: number },
 		_config: ConfigState,
+		_images: { [string]: { at: number, image: ImageData } },
 	},
 	GameApi
 ))
@@ -301,6 +315,7 @@ function GameApi.new(config: Config): GameApi
 		-- Last step time per (funnel, player, session), so msSincePrev measures the PLAYER
 		-- rather than the flush interval.
 		_lastStepAt = {},
+		_images = {},
 		_config = {
 			loaded = false,
 			polling = false,
@@ -649,6 +664,51 @@ end
 
 function GameApi.setRap(self: GameApi, itemKey: string, rap: number): RapItem
 	return self:_request("POST", `/rap/{encodeKey(itemKey)}/set`, { rap = rap })
+end
+
+-- ── Image codes ────────────────────────────────────────────────────────────────
+-- A player turns a picture into a 5-character code (a Discord bot calls POST /images); the game
+-- loads it by code. Needs "Enable Mesh / Image APIs" in the experience settings. Loads are cached
+-- here for 5 minutes, so a code shown in many places costs one request per server.
+
+const IMAGE_CACHE_SECONDS = 300
+const IMAGE_CACHE_MAX = 64
+
+-- Players type codes: trims spaces and upper-cases. Raises IMAGE_NOT_FOUND, IMAGE_PENDING or
+-- IMAGE_REJECTED (see err.code) when the code cannot be shown.
+function GameApi.getImage(self: GameApi, code: string): ImageData
+	const key = string.upper((string.gsub(code, "%s", "")))
+	const hit = self._images[key]
+	if hit and os.clock() - hit.at < IMAGE_CACHE_SECONDS then
+		return hit.image
+	end
+	const res = self:_request("GET", `/images/{encodeKey(key)}`)
+	const image: ImageData = {
+		code = res.code,
+		width = res.width,
+		height = res.height,
+		compressed = EncodingService:Base64Decode(buffer.fromstring(res.data)),
+	}
+	-- Bounded: drop everything once full (simple, and a server rarely shows 64 distinct images).
+	local count = 0
+	for _ in self._images do
+		count += 1
+	end
+	if count >= IMAGE_CACHE_MAX then
+		table.clear(self._images)
+	end
+	self._images[key] = { at = os.clock(), image = image }
+	return image
+end
+
+-- Status, size, uploader and load count, without the pixels. Works for pending/rejected codes.
+function GameApi.getImageInfo(self: GameApi, code: string): ImageInfo
+	return self:_request("GET", `/images/{encodeKey(string.upper((string.gsub(code, "%s", ""))))}/info`)
+end
+
+-- Upload from the server (a public https image URL). Same picture = same code.
+function GameApi.createImageFromUrl(self: GameApi, url: string, uploaderId: string?, label: string?): ImageInfo
+	return self:_request("POST", "/images", { url = url, uploaderId = uploaderId, label = label })
 end
 
 -- ── Roblox data ────────────────────────────────────────────────────────────────

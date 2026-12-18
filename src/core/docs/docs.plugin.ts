@@ -3,7 +3,7 @@ import { z, type ZodType } from 'zod';
 import { ok } from '../http/envelope';
 import type { CollectedRoute, RouteDoc, EndpointDoc } from './types';
 import { renderDocsHtml } from './render';
-import { clientRbxmx, clientSource } from './client-package';
+import { clientRbxmx, packageSource, PACKAGE_FILES, type PackageFile } from './client-package';
 import { Errors } from '../errors/app-error';
 
 /** Request-side JSON Schema of a Zod schema (Zod 4 native). */
@@ -165,17 +165,19 @@ export async function docsPlugin(app: FastifyInstance): Promise<void> {
   );
 
   // The Roblox package, so anyone reading the docs can drop the client straight into Studio.
-  const download = (name: string, type: string, body: (src: string) => string) =>
+  const download = (file: PackageFile, name: string, type: string, body: (src: string) => string) =>
     app.get(`/docs/client/${name}`, { config: { public: true } }, async (req, reply) => {
-      const src = clientSource();
+      const src = packageSource(file);
       if (!src) throw Errors.notFound('The Roblox package is not bundled with this build.');
       reply.header('content-type', type);
       reply.header('content-disposition', `attachment; filename="${name}"`);
       reply.header('cache-control', 'public, max-age=300');
       return body(src);
     });
-  download('GameApiClient.rbxmx', 'application/xml; charset=utf-8', clientRbxmx);
-  download('GameApiClient.lua', 'text/plain; charset=utf-8', (s) => s);
+  for (const file of PACKAGE_FILES) {
+    download(file, `${file}.rbxmx`, 'application/xml; charset=utf-8', (s) => clientRbxmx(s, file));
+    download(file, `${file}.lua`, 'text/plain; charset=utf-8', (s) => s);
+  }
 
   app.get('/docs', { config: { public: true } }, async (_req, reply) => {
     html ??= renderDocsHtml(build());

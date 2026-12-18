@@ -1,0 +1,214 @@
+import { randomInt } from 'node:crypto';
+import type { Pool } from 'pg';
+import { AppError, Errors } from '../../core/errors/app-error';
+import { paginate } from '../../core/db/tx';
+import { CODE_ALPHABET, CODE_LENGTH } from './images.schemas';
+import type { ProcessedImage } from './images.process';
+
+export type ImageStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ImageSettings {
+  requireApproval: boolean;
+  maxSize: number;
+  maxImages: number;
+  perUploaderPerDay: number;
+}
+
+export const DEFAULT_SETTINGS: ImageSettings = { requireApproval: false, maxSize: 256, maxImages: 10_000, perUploaderPerDay: 20 };
+
+export interface ImageInfo {
+  code: string;
+  status: ImageStatus;
+  width: number;
+  height: number;
+  bytes: number; // compressed pixel bytes, what a load transfers (before base64)
+  uploaderId: string | null;
+  label: string | null;
+  source: string | null;
+  loads: number;
+  lastLoadAt: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface CreatedImage extends ImageInfo {
+  /** true when this exact picture was already stored: the existing code is returned. */
+  duplicate: boolean;
+}
+
+type Row = Record<string, any>;
+const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
+
+const INFO_COLS = `code, status, width, height, octet_length(rgba_zstd) AS bytes, uploader_id, label, source, loads,
+  last_load_at, reviewed_by, reviewed_at, created_at`;
+
+const toInfo = (r: Row): ImageInfo => ({
+  code: r.code,
+  status: r.status,
+  width: r.width,
+  height: r.height,
+  bytes: Number(r.bytes),
+  uploaderId: r.uploader_id,
+  label: r.label,
+  source: r.source,
+  loads: Number(r.loads),
+  lastLoadAt: iso(r.last_load_at),
+  reviewedBy: r.reviewed_by,
+  reviewedAt: iso(r.reviewed_at),
+  createdAt: iso(r.created_at)!,
+});
+
+export function randomCode(): string {
+  let s = '';
+  for (let i = 0; i < CODE_LENGTH; i++) s += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return s;
+}
+
+export const imageNotFound = (code: string) => new AppError('IMAGE_NOT_FOUND', 404, 'No image has that code.', { details: { code } });
+const notApproved = (code: string, status: ImageStatus) =>
+  new AppError(
+    status === 'pending' ? 'IMAGE_PENDING' : 'IMAGE_REJECTED',
+    403,
+    status === 'pending' ? 'This image is waiting for approval.' : 'This image was rejected.',
+    { details: { code, status } },
+  );
+
+export class ImagesRepository {
+  constructor(private readonly pg: Pool) {}
+
+  async getSettings(gameId: string): Promise<ImageSettings> {
+    const r = await this.pg.query(
+      `SELECT require_approval, max_size, max_images, per_uploader_per_day FROM image_settings WHERE game_id = $1`,
+      [gameId],
+    );
+    const s = r.rows[0];
+    if (!s) return { ...DEFAULT_SETTINGS };
+    return { requireApproval: s.require_approval, maxSize: s.max_size, maxImages: s.max_images, perUploaderPerDay: s.per_uploader_per_day };
+  }
+
+  async putSettings(gameId: string, patch: Partial<ImageSettings>): Promise<ImageSettings> {
+    const next = { ...(await this.getSettings(gameId)), ...patch };
+    await this.pg.query(
+      `INSERT INTO image_settings (game_id, require_approval, max_size, max_images, per_uploader_per_day)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (game_id) DO UPDATE SET require_approval = EXCLUDED.require_approval, max_size = EXCLUDED.max_size,
+         max_images = EXCLUDED.max_images, per_uploader_per_day = EXCLUDED.per_uploader_per_day, updated_at = now()`,
+      [gameId, next.requireApproval, next.maxSize, next.maxImages, next.perUploaderPerDay],
+    );
+    return next;
+  }
+
+  /** Cheap checks done BEFORE the (costly) download and resize. */
+  async assertQuota(gameId: string, s: ImageSettings, uploaderId: string | undefined): Promise<void> {
+    const r = await this.pg.query(
+      `SELECT (SELECT count(*) FROM image_code WHERE game_id = $1) AS total,
+              (SELECT count(*) FROM image_code WHERE game_id = $1 AND uploader_id = $2 AND created_at > now() - interval '1 day') AS today`,
+      [gameId, uploaderId ?? null],
+    );
+    if (Number(r.rows[0].total) >= s.maxImages) {
+      throw new AppError('IMAGE_QUOTA_EXCEEDED', 429, `This game already stores ${s.maxImages} images. Delete some or raise the limit.`, {
+        details: { limit: s.maxImages },
+      });
+    }
+    if (uploaderId && s.perUploaderPerDay > 0 && Number(r.rows[0].today) >= s.perUploaderPerDay) {
+      throw new AppError('IMAGE_UPLOADER_LIMIT', 429, `This uploader already sent ${s.perUploaderPerDay} images in the last 24 hours.`, {
+        details: { uploaderId, limit: s.perUploaderPerDay },
+      });
+    }
+  }
+
+  /**
+   * Store a processed picture under a fresh code. The same pixels in the same game return the
+   * code they already have (duplicate: true), so a retried upload is harmless.
+   */
+  async create(
+    gameId: string,
+    img: ProcessedImage,
+    meta: { status: ImageStatus; uploaderId?: string; label?: string; source: 'url' | 'upload' | 'script' },
+  ): Promise<CreatedImage> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const code = randomCode();
+      const r = await this.pg.query(
+        `INSERT INTO image_code (game_id, code, status, width, height, content_hash, rgba_zstd, preview_png, uploader_id, label, source)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT DO NOTHING
+         RETURNING ${INFO_COLS}`,
+        [gameId, code, meta.status, img.width, img.height, img.contentHash, img.rgbaZstd, img.previewPng, meta.uploaderId ?? null, meta.label ?? null, meta.source],
+      );
+      if (r.rows[0]) return { ...toInfo(r.rows[0]), duplicate: false };
+      const dup = await this.pg.query(`SELECT ${INFO_COLS} FROM image_code WHERE game_id = $1 AND content_hash = $2`, [gameId, img.contentHash]);
+      if (dup.rows[0]) return { ...toInfo(dup.rows[0]), duplicate: true };
+      // Otherwise the random code was taken: draw another.
+    }
+    throw Errors.unavailable('Could not allocate a free image code. Try again.');
+  }
+
+  /** The hot path a game server calls: one statement that reads the pixels and counts the load. */
+  async load(gameId: string, code: string): Promise<{ width: number; height: number; rgbaZstd: Buffer }> {
+    const r = await this.pg.query(
+      `UPDATE image_code SET loads = loads + 1, last_load_at = now()
+        WHERE game_id = $1 AND code = $2 AND status = 'approved'
+        RETURNING width, height, rgba_zstd`,
+      [gameId, code],
+    );
+    const row = r.rows[0];
+    if (row) return { width: row.width, height: row.height, rgbaZstd: row.rgba_zstd };
+    const s = await this.pg.query(`SELECT status FROM image_code WHERE game_id = $1 AND code = $2`, [gameId, code]);
+    if (!s.rows[0]) throw imageNotFound(code);
+    throw notApproved(code, s.rows[0].status);
+  }
+
+  async get(gameId: string, code: string): Promise<ImageInfo> {
+    const r = await this.pg.query(`SELECT ${INFO_COLS} FROM image_code WHERE game_id = $1 AND code = $2`, [gameId, code]);
+    if (!r.rows[0]) throw imageNotFound(code);
+    return toInfo(r.rows[0]);
+  }
+
+  async preview(gameId: string, code: string): Promise<Buffer> {
+    const r = await this.pg.query(`SELECT preview_png FROM image_code WHERE game_id = $1 AND code = $2`, [gameId, code]);
+    if (!r.rows[0]) throw imageNotFound(code);
+    return r.rows[0].preview_png;
+  }
+
+  async list(
+    gameId: string,
+    q: { status?: ImageStatus; uploaderId?: string; limit: number; offset: number },
+  ): Promise<{ items: ImageInfo[]; total: number; pending: number }> {
+    const where = ['game_id = $1'];
+    const params: unknown[] = [gameId];
+    if (q.status) where.push(`status = $${params.push(q.status)}`);
+    if (q.uploaderId) where.push(`uploader_id = $${params.push(q.uploaderId)}`);
+    const w = where.join(' AND ');
+    const n = params.length;
+    const [{ rows, total }, pending] = await Promise.all([
+      paginate(
+        this.pg,
+        `SELECT ${INFO_COLS}, COUNT(*) OVER() AS total FROM image_code WHERE ${w} ORDER BY created_at DESC, code LIMIT $${n + 1} OFFSET $${n + 2}`,
+        `SELECT count(*) FROM image_code WHERE ${w}`,
+        params,
+        q.limit,
+        q.offset,
+      ),
+      this.pg.query(`SELECT count(*) FROM image_code WHERE game_id = $1 AND status = 'pending'`, [gameId]),
+    ]);
+    return { items: rows.map(toInfo), total, pending: Number(pending.rows[0].count) };
+  }
+
+  async update(gameId: string, code: string, b: { status?: ImageStatus; label?: string | null }, reviewer: string | null): Promise<ImageInfo> {
+    const sets: string[] = [];
+    const params: unknown[] = [gameId, code];
+    if (b.status !== undefined) {
+      sets.push(`status = $${params.push(b.status)}`, `reviewed_by = $${params.push(reviewer)}`, 'reviewed_at = now()');
+    }
+    if (b.label !== undefined) sets.push(`label = $${params.push(b.label === '' ? null : b.label)}`);
+    const r = await this.pg.query(`UPDATE image_code SET ${sets.join(', ')} WHERE game_id = $1 AND code = $2 RETURNING ${INFO_COLS}`, params);
+    if (!r.rows[0]) throw imageNotFound(code);
+    return toInfo(r.rows[0]);
+  }
+
+  async remove(gameId: string, code: string): Promise<void> {
+    const r = await this.pg.query(`DELETE FROM image_code WHERE game_id = $1 AND code = $2`, [gameId, code]);
+    if (r.rowCount === 0) throw imageNotFound(code);
+  }
+}

@@ -315,7 +315,7 @@ footer{margin-top:48px; color:var(--muted); font-size:13px}
       <div class="download-icon" aria-hidden="true">⬇</div>
       <div class="download-text">
         <h3>Roblox package</h3>
-        <p>The Luau client for game servers: retries, exactly-once mutations, stock, serials, groups, RAP, live configs and funnels. Drop the model into <code>ServerScriptService</code>, then <code>require</code> it.</p>
+        <p>The Luau client for game servers: retries, exactly-once mutations, stock, serials, groups, RAP, image codes, live configs and funnels. Drop the model into <code>ServerScriptService</code>, then <code>require</code> it. To draw image codes, also put <a href="/docs/client/ImageCodeLoader.rbxmx" download>ImageCodeLoader</a> (<a href="/docs/client/ImageCodeLoader.lua" download>.lua</a>) in <code>ReplicatedStorage</code>.</p>
       </div>
       <div class="download-actions">
         <a class="dl-btn dl-primary" href="/docs/client/GameApiClient.rbxmx" download>Download model (.rbxmx)</a>

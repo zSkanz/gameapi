@@ -1,5 +1,3 @@
-import { isIP } from 'node:net';
-import { lookup } from 'node:dns/promises';
 import type { Pool } from 'pg';
 import type { FastifyBaseLogger } from 'fastify';
 import { Errors } from '../../core/errors/app-error';
@@ -18,82 +16,9 @@ import { Errors } from '../../core/errors/app-error';
 
 const DELIVERY_TIMEOUT_MS = 3_000;
 
-// ---------------------------------------------------------------- URL safety
-
-/**
- * The IPv4 inside a v4-mapped IPv6 address, or null.
- *
- * BOTH spellings are needed. `new URL('https://[::ffff:127.0.0.1]/')` reports its hostname as
- * `[::ffff:7f00:1]` — the WHATWG parser compresses the dotted quad to hex — so a check that
- * only knows the dotted form waves loopback straight through. DNS results arrive in the dotted
- * form, so that one is real too.
- */
-function mappedIPv4(v6: string): string | null {
-  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
-  if (dotted) return dotted[1]!;
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
-  if (!hex) return null;
-  const hi = parseInt(hex[1]!, 16);
-  const lo = parseInt(hex[2]!, 16);
-  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
-}
-
-/** Blocks the ranges that make an outbound POST into a door onto our own network. */
-function isPrivateAddress(ip: string): boolean {
-  if (isIP(ip) === 6) {
-    const v6 = ip.toLowerCase();
-    if (v6 === '::1' || v6 === '::') return true;
-    if (v6.startsWith('fc') || v6.startsWith('fd')) return true; // unique-local
-    if (v6.startsWith('fe80')) return true; // link-local
-    const mapped = mappedIPv4(v6);
-    if (mapped) return isPrivateAddress(mapped);
-    return false;
-  }
-  const p = ip.split('.').map(Number);
-  const [a, b] = [p[0] ?? 0, p[1] ?? 0];
-  if (a === 10 || a === 127 || a === 0) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 169 && b === 254) return true; // link-local, and every cloud metadata endpoint
-  if (a >= 224) return true; // multicast / reserved
-  return false;
-}
-
-/**
- * Validate a webhook URL at save time.
- *
- * The user chose to allow any https host (Slack, n8n, their own endpoint) rather than pinning
- * to discord.com, so this is what stands between a compromised panel account and our internal
- * network: https only, and the hostname must not resolve into private space. It is not
- * airtight — DNS can be re-pointed after this check, and delivery does not re-resolve — but it
- * closes the direct `http://postgres:5432` / `169.254.169.254` cases, which are the ones a
- * person would actually try.
- */
-export async function assertSafeWebhookUrl(raw: string): Promise<void> {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw Errors.validation('That is not a valid URL.');
-  }
-  if (url.protocol !== 'https:') throw Errors.validation('The webhook URL must be https.');
-  if (url.username || url.password) throw Errors.validation('The webhook URL must not contain credentials.');
-
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (isIP(host)) {
-    if (isPrivateAddress(host)) throw Errors.validation('That address is not reachable from here.');
-    return;
-  }
-  let addrs;
-  try {
-    addrs = await lookup(host, { all: true });
-  } catch {
-    throw Errors.validation('That hostname does not resolve.');
-  }
-  if (addrs.some((a) => isPrivateAddress(a.address))) {
-    throw Errors.validation('That address is not reachable from here.');
-  }
-}
+// URL safety lives in core so the image module can fetch uploads with the same guard.
+export { assertSafeWebhookUrl } from '../../core/http/safe-url';
+import { assertSafeWebhookUrl } from '../../core/http/safe-url';
 
 /** Never render the secret back to the browser — the URL IS the credential. */
 export function maskWebhookUrl(raw: string): string {
@@ -154,6 +79,7 @@ export const WEBHOOK_CHANNELS = [
   { channel: 'serial', label: 'Serials', description: 'Serial issuers and numbers handed out by hand.' },
   { channel: 'groups', label: 'Groups', description: 'Guilds and clans: members, roles, treasury, inventory.' },
   { channel: 'rap', label: 'RAP', description: 'Recorded sales and manual RAP corrections.' },
+  { channel: 'images', label: 'Images', description: 'Image codes created, approved, rejected or deleted.' },
   { channel: 'keys', label: 'API keys', description: 'Game and project keys created, edited or revoked.' },
   { channel: 'access', label: 'People and roles', description: 'People added or removed, role changes, project settings.' },
   { channel: 'config', label: 'Live config', description: 'Config versions published or staged.' },
@@ -165,7 +91,7 @@ export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number]['channel'];
 export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [WebhookChannel, ...WebhookChannel[]];
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
-  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', 'API keys': 'keys', Access: 'access', Project: 'access',
+  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', 'API keys': 'keys', Access: 'access', Project: 'access',
   Config: 'config', Funnels: 'funnels', Roblox: 'roblox',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
@@ -471,6 +397,42 @@ export function describeAction(ctx: ActionContext): Described | null {
       text: `set the RAP of \`${line(ctx.params.itemKey)}\` to ${n(b.rap)}`,
       fields: [f('Item', code(ctx.params.itemKey)), f('New RAP', n(b.rap)), f('Note', 'A manual correction. Sales history is unchanged.', false)],
     });
+  }
+
+  // ---- images ----
+  if (/\/images\/?$/.test(r) && m === 'POST') {
+    if (res.duplicate === true) return null; // the same picture again: nothing new to report
+    const pending = res.status === 'pending';
+    return D({
+      emoji: '🖼️', title: pending ? 'Image waiting for approval' : 'Image code created', category: 'Images', tab: 'images', colour: pending ? COLOUR.economy : COLOUR.create,
+      text: `${pending ? 'sent an image for approval' : 'created the image code'} ${code(res.code)}${b.label ? ` (${line(b.label)})` : ''}`,
+      fields: [
+        f('Code', code(res.code)), f('Size', `${n(res.width)}×${n(res.height)}`), f('Status', pending ? 'Pending approval' : 'Approved'),
+        ...(b.uploaderId ? [f('Uploader', code(b.uploaderId))] : []),
+      ],
+    });
+  }
+  if (r.endsWith('/images/settings') && m === 'PUT') {
+    const parts = [
+      b.requireApproval !== undefined ? f('Approval', b.requireApproval ? 'Required' : 'Off') : null,
+      b.maxSize !== undefined ? f('Max size', `${n(b.maxSize)} px`) : null,
+      b.maxImages !== undefined ? f('Max images', n(b.maxImages)) : null,
+      b.perUploaderPerDay !== undefined ? f('Per uploader / day', b.perUploaderPerDay === 0 ? 'No limit' : n(b.perUploaderPerDay)) : null,
+    ].filter((x): x is NonNullable<typeof x> => x !== null);
+    return D({ emoji: '⚙️', title: 'Image rules changed', category: 'Images', tab: 'images', colour: COLOUR.edit, text: 'changed the image rules', fields: parts });
+  }
+  if (r.endsWith('/images/:code') && m === 'PATCH') {
+    const st = b.status;
+    const title = st === 'approved' ? 'Image approved' : st === 'rejected' ? 'Image rejected' : st === 'pending' ? 'Image sent back to the queue' : 'Image renamed';
+    return D({
+      emoji: st === 'approved' ? '✅' : st === 'rejected' ? '⛔' : '🖼️', title, category: 'Images', tab: 'images',
+      colour: st === 'approved' ? COLOUR.create : st === 'rejected' ? COLOUR.danger : COLOUR.edit,
+      text: `${st === 'approved' ? 'approved' : st === 'rejected' ? 'rejected' : 'updated'} the image ${code(ctx.params.code)}`,
+      fields: [f('Code', code(ctx.params.code)), ...(res.uploaderId ? [f('Uploader', code(res.uploaderId))] : []), ...(b.label !== undefined ? [f('Label', b.label ? line(b.label) : 'none')] : [])],
+    });
+  }
+  if (r.endsWith('/images/:code') && m === 'DELETE') {
+    return D({ emoji: '🗑️', title: 'Image deleted', category: 'Images', tab: 'images', colour: COLOUR.danger, text: `deleted the image ${code(ctx.params.code)}; the code no longer works in game`, fields: [f('Code', code(ctx.params.code))] });
   }
 
   // ---- funnels ----

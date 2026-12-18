@@ -27,6 +27,8 @@ function capabilities(p: Principal, projectId: string) {
     groupsWrite: can(p, 'groups:write', projectId),
     rap: can(p, 'rap:read', projectId),
     rapWrite: can(p, 'rap:write', projectId),
+    images: can(p, 'images:read', projectId),
+    imagesWrite: can(p, 'images:write', projectId),
     projectUpdate: can(p, 'project:update', projectId),
     roles: can(p, 'roles:manage', projectId),
     audit: can(p, 'audit:read', projectId),
