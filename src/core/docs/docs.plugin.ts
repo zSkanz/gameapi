@@ -101,7 +101,7 @@ function generateCurl(method: string, path: string, auth: boolean, requestExampl
 }
 
 /** Display order of the groups in the docs (unknown groups go after, alphabetically). */
-const GROUP_ORDER = ['Stock', 'Serial', 'Groups', 'RAP', 'Auth', 'Projects', 'Games', 'Members', 'Roles', 'API keys', 'Users', 'Audit', 'System'];
+const GROUP_ORDER = ['Stock', 'Serial', 'Groups', 'RAP', 'Config', 'Funnel', 'Roblox', 'Auth', 'Projects', 'Games', 'Members', 'Roles', 'API keys', 'Users', 'Audit', 'System'];
 
 /**
  * Self-documenting API. An onRoute hook captures every route as it registers, so any new
@@ -112,9 +112,11 @@ export async function docsPlugin(app: FastifyInstance): Promise<void> {
   const routes: CollectedRoute[] = [];
 
   app.addHook('onRoute', (r) => {
-    const cfg = r.config as { public?: boolean; docs?: RouteDoc } | undefined;
+    const cfg = r.config as { public?: boolean; session?: boolean | 'anon'; docs?: RouteDoc } | undefined;
     const methods = Array.isArray(r.method) ? r.method : [r.method];
-    for (const m of methods) routes.push({ method: String(m), url: r.url, public: cfg?.public ?? false, doc: cfg?.docs });
+    for (const m of methods) {
+      routes.push({ method: String(m), url: r.url, public: cfg?.public ?? false, session: cfg?.session !== undefined, doc: cfg?.docs });
+    }
   });
 
   let built: EndpointDoc[] | null = null;
@@ -126,7 +128,9 @@ export async function docsPlugin(app: FastifyInstance): Promise<void> {
       return i === -1 ? GROUP_ORDER.length : i;
     };
     built = routes
-      .filter((r) => !r.url.startsWith('/docs') && r.method !== 'HEAD' && !(r.url.endsWith('/') && r.url.length > 1 && routes.some((o) => o.url === r.url.slice(0, -1) && o.method === r.method)))
+      // The panel's API (cookie-authenticated) never goes in the public catalog; keyed on the flag, not the URL.
+      .filter((r) => !r.session)
+      .filter((r) => !r.url.startsWith('/docs') && !r.url.startsWith('/panel') && r.method !== 'HEAD' && !(r.url.endsWith('/') && r.url.length > 1 && routes.some((o) => o.url === r.url.slice(0, -1) && o.method === r.method)))
       .map((r): EndpointDoc => {
         const path = r.url.length > 1 ? r.url.replace(/\/$/, '') : r.url;
         const body = r.doc?.body ? jsonSchema(r.doc.body) : undefined;
@@ -145,8 +149,8 @@ export async function docsPlugin(app: FastifyInstance): Promise<void> {
           params: r.doc?.params,
           body,
           requestExample,
-          roblox: isGameRoute ? generateLuau(r.method, path, requestExample, idempotency) : undefined,
-          curl: generateCurl(r.method, path, !r.public, requestExample, idempotency),
+          roblox: isGameRoute ? generateLuau(r.method, path + (r.doc?.exampleQuery ?? ''), requestExample, idempotency) : undefined,
+          curl: generateCurl(r.method, path + (r.doc?.exampleQuery ?? ''), !r.public, requestExample, idempotency),
           responseExample: r.doc?.responseExample,
         };
       })

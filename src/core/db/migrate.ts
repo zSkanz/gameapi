@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 /** Deterministic advisory-lock id so concurrent deployers serialize migrations. */
 const MIGRATION_LOCK_ID = 4_820_115;
 
-/** Recursively collect every *.sql file under `root`. */
+/**
+ * Recursively collect every *.sql file that sits inside a `sql/` directory. The `sql/` segment
+ * is required: this walks the whole build output, and the panel SPA also writes into dist/.
+ */
 async function findSqlFiles(root: string): Promise<string[]> {
   const out: string[] = [];
   async function walk(dir: string): Promise<void> {
@@ -19,11 +22,30 @@ async function findSqlFiles(root: string): Promise<string[]> {
     for (const e of entries) {
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) await walk(abs);
-      else if (e.name.endsWith('.sql')) out.push(abs);
+      else if (e.name.endsWith('.sql') && path.basename(path.dirname(abs)) === 'sql') out.push(abs);
     }
   }
   await walk(root);
   return out;
+}
+
+/**
+ * First line of a migration that must run OUTSIDE a transaction (CREATE/DROP INDEX CONCURRENTLY,
+ * the only way to index a large live ledger without blocking writes). Such a file runs one
+ * statement at a time and is recorded only after the last one succeeds, so it must be safe to
+ * re-run from the top (DROP ... IF EXISTS before each CREATE).
+ */
+const NO_TRANSACTION = '-- migrate:no-transaction';
+
+async function applyWithoutTransaction(client: PoolClient, sql: string, log: (msg: string) => void, id: string): Promise<void> {
+  const statements = sql
+    .split(/;\s*$/m)
+    .map((s) => s.trim())
+    .filter((s) => s.split('\n').some((line) => line.trim() !== '' && !line.trim().startsWith('--')));
+  for (const statement of statements) {
+    log(`migrate: ${id}: ${statement.replace(/^--.*$/gm, '').trim().split(/$/m)[0]}`);
+    await client.query(statement);
+  }
 }
 
 /** Checksum over LF-normalized content, so a Windows checkout (CRLF) hashes the same. */
@@ -67,7 +89,14 @@ export async function runMigrations(pool: Pool, log: (msg: string) => void = con
   try {
     // Migrations may legitimately run longer than the API's statement timeout.
     await client.query('SET statement_timeout = 0');
-    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+    // Polled, not a blocking pg_advisory_lock: a session blocked inside that call holds a snapshot,
+    // and CREATE INDEX CONCURRENTLY waits for every older snapshot — a deadlock across replicas.
+    let waitingLogged = false;
+    while (!(await client.query('SELECT pg_try_advisory_lock($1) AS ok', [MIGRATION_LOCK_ID])).rows[0].ok) {
+      if (!waitingLogged) log('migrate: another process is migrating; waiting for it');
+      waitingLogged = true;
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
     await client.query(
       `CREATE TABLE IF NOT EXISTS schema_migrations (
          filename    TEXT PRIMARY KEY,
@@ -112,6 +141,15 @@ export async function runMigrations(pool: Pool, log: (msg: string) => void = con
       }
 
       log(`migrate: applying ${file.id}`);
+      if (sql.replace(/\r\n/g, '\n').startsWith(NO_TRANSACTION)) {
+        try {
+          await applyWithoutTransaction(client, sql, log, file.id);
+          await client.query('INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)', [file.id, sum]);
+        } catch (err) {
+          throw new Error(`Migration ${file.id} failed: ${(err as Error).message}`);
+        }
+        continue;
+      }
       try {
         await client.query('BEGIN');
         await client.query(sql);

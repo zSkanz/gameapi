@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { Errors } from '../../core/errors/app-error';
 import { paginate, withTx } from '../../core/db/tx';
 import { fingerprint } from '../../core/idempotency/idempotency';
@@ -48,6 +48,12 @@ export interface StockItem {
   max: number;
 }
 
+export interface StockListItem extends StockItem {
+  /** Live serials that draw from this key; they stop issuing the moment it is deleted. */
+  linkedSerials: string[];
+  deletedAt: string | null;
+}
+
 /**
  * The only layer that touches Postgres for stock. Postgres is the single source of truth:
  * every mutation is an atomic, row-locked read-modify-write in one SQL statement, so many
@@ -91,7 +97,7 @@ export class StockRepository {
     const r = await this.pg.query(
       `WITH prev AS (
          SELECT current_stock AS old_value, max_stock AS max FROM stock
-         WHERE game_id = $1 AND stock_key = $2 FOR UPDATE
+         WHERE game_id = $1 AND stock_key = $2 AND deleted_at IS NULL FOR UPDATE
        ), calc AS (
          SELECT old_value, max, ${next}::bigint AS new_value, ${newMax}::bigint AS new_max FROM prev
        ), claim AS (
@@ -166,7 +172,10 @@ export class StockRepository {
     }
 
     // Fast path: the key exists (the common case, even for get-or-create).
-    const ex = await this.pg.query(`SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2`, [gameId, stockKey]);
+    const ex = await this.pg.query(
+      `SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL`,
+      [gameId, stockKey],
+    );
     if (ex.rowCount) {
       const v = { stock: Number(ex.rows[0].current_stock), max: Number(ex.rows[0].max_stock) };
       await this.cache.set(gameId, stockKey, v);
@@ -178,15 +187,20 @@ export class StockRepository {
     const result = await withTx(this.pg, async (c) => {
       // Serialize key creation per game so the quota check is exact.
       await c.query(`SELECT pg_advisory_xact_lock(hashtext('stock-create:' || $1))`, [gameId]);
+      // A soft-deleted key is re-created in place (fresh values), like the panel's create.
       const ins = await c.query(
         `INSERT INTO stock (game_id, stock_key, current_stock, max_stock, created_by)
          VALUES ($1, $2, $3, $3, $4)
-         ON CONFLICT (game_id, stock_key) DO NOTHING
+         ON CONFLICT (game_id, stock_key) DO UPDATE
+           SET current_stock = EXCLUDED.current_stock, max_stock = EXCLUDED.max_stock,
+               created_by = EXCLUDED.created_by, created_at = now(), updated_at = now(),
+               deleted_at = NULL, deleted_by = NULL
+           WHERE stock.deleted_at IS NOT NULL
          RETURNING current_stock, max_stock`,
         [gameId, stockKey, expectedStock, actorId],
       );
       if (ins.rowCount) {
-        const count = await c.query(`SELECT COUNT(*) AS n FROM stock WHERE game_id=$1`, [gameId]);
+        const count = await c.query(`SELECT COUNT(*) AS n FROM stock WHERE game_id=$1 AND deleted_at IS NULL`, [gameId]);
         if (Number(count.rows[0].n) > maxKeys) throw Errors.quotaExceeded(gameId, maxKeys);
         await c.query(
           `INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, api_key_id)
@@ -196,7 +210,11 @@ export class StockRepository {
         stockOperations.labels('get', 'created').inc();
         return { gameId, stockKey, stock: expectedStock, max: expectedStock, created: true };
       }
-      const cur = await c.query(`SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2`, [gameId, stockKey]);
+      const cur = await c.query(
+        `SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL`,
+        [gameId, stockKey],
+      );
+      if (cur.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
       stockOperations.labels('get', 'ok').inc();
       return { gameId, stockKey, stock: Number(cur.rows[0].current_stock), max: Number(cur.rows[0].max_stock), created: false };
     });
@@ -218,7 +236,10 @@ export class StockRepository {
   async read(gameId: string, stockKey: string): Promise<{ gameId: string; stockKey: string; stock: number; max: number }> {
     const cached = await this.cache.get(gameId, stockKey);
     if (cached) return { gameId, stockKey, ...cached };
-    const r = await this.pg.query(`SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2`, [gameId, stockKey]);
+    const r = await this.pg.query(
+      `SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL`,
+      [gameId, stockKey],
+    );
     if (r.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
     const v = { stock: Number(r.rows[0].current_stock), max: Number(r.rows[0].max_stock) };
     await this.cache.set(gameId, stockKey, v);
@@ -228,7 +249,7 @@ export class StockRepository {
   /** Batch read: many keys in one query. `items` = found keys; `missing` = unknown keys. */
   async batchRead(gameId: string, stockKeys: string[]): Promise<{ items: StockItem[]; missing: string[] }> {
     const r = await this.pg.query(
-      `SELECT stock_key, current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key = ANY($2)`,
+      `SELECT stock_key, current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key = ANY($2) AND deleted_at IS NULL`,
       [gameId, stockKeys],
     );
     const found = new Map<string, StockItem>(
@@ -238,20 +259,245 @@ export class StockRepository {
     return { items: unique.flatMap((k) => found.get(k) ?? []), missing: unique.filter((k) => !found.has(k)) };
   }
 
-  /** Every stock key of a game, paginated. */
-  async list(gameId: string, limit: number, offset: number): Promise<{ items: StockItem[]; total: number }> {
+  /**
+   * Every stock key of a game, paginated. `includeDeleted` is the panel's view. linkedSerials
+   * is looked up for the page only, after LIMIT, so a big game does not pay for every row.
+   */
+  async list(
+    gameId: string,
+    limit: number,
+    offset: number,
+    includeDeleted = false,
+  ): Promise<{ items: StockListItem[]; total: number }> {
     const { rows, total } = await paginate(
       this.pg,
-      `SELECT stock_key, current_stock, max_stock, COUNT(*) OVER() AS total
-       FROM stock WHERE game_id=$1 ORDER BY stock_key LIMIT $2 OFFSET $3`,
-      `SELECT COUNT(*) FROM stock WHERE game_id=$1`,
-      [gameId],
+      `SELECT p.stock_key, p.current_stock, p.max_stock, p.deleted_at, p.total,
+              COALESCE(ser.keys, '{}') AS linked_serials
+       FROM (
+         SELECT s.game_id, s.stock_key, s.current_stock, s.max_stock, s.deleted_at, COUNT(*) OVER() AS total
+         FROM stock s
+         WHERE s.game_id=$1 AND ($2::boolean OR s.deleted_at IS NULL)
+         ORDER BY s.stock_key LIMIT $3 OFFSET $4
+       ) p
+       LEFT JOIN LATERAL (
+         SELECT array_agg(x.serial_key ORDER BY x.serial_key) AS keys
+         FROM serial x
+         WHERE x.game_id = p.game_id AND x.stock_key = p.stock_key AND x.deleted_at IS NULL
+       ) ser ON true
+       ORDER BY p.stock_key`,
+      `SELECT COUNT(*) FROM stock WHERE game_id=$1 AND ($2::boolean OR deleted_at IS NULL)`,
+      [gameId, includeDeleted],
       limit,
       offset,
     );
     return {
-      items: rows.map((row) => ({ stockKey: row.stock_key as string, stock: Number(row.current_stock), max: Number(row.max_stock) })),
+      items: rows.map((row) => ({
+        stockKey: row.stock_key as string,
+        stock: Number(row.current_stock),
+        max: Number(row.max_stock),
+        linkedSerials: (row.linked_serials as string[]) ?? [],
+        deletedAt: row.deleted_at ? (row.deleted_at as Date).toISOString() : null,
+      })),
       total,
     };
+  }
+
+  // ================================================================ panel (control plane)
+
+  /**
+   * Create a key with exact values. Refuses a live key; re-creates over a soft-deleted one
+   * (restore is still there when the old values are wanted back).
+   */
+  async create(
+    gameId: string,
+    stockKey: string,
+    stock: number,
+    max: number,
+    eventId: string,
+    actorId: string,
+  ): Promise<GetResult> {
+    if (stock > max) throw Errors.validation('stock cannot exceed max.');
+    const result = await withTx(this.pg, async (c) => {
+      const ins = await c.query(
+        `INSERT INTO stock (game_id, stock_key, current_stock, max_stock, created_by)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (game_id, stock_key) DO UPDATE
+           SET current_stock = EXCLUDED.current_stock, max_stock = EXCLUDED.max_stock,
+               created_by = EXCLUDED.created_by, created_at = now(), updated_at = now(),
+               deleted_at = NULL, deleted_by = NULL
+           WHERE stock.deleted_at IS NOT NULL
+         RETURNING current_stock`,
+        [gameId, stockKey, stock, max, actorId],
+      );
+      if (ins.rowCount === 0) throw Errors.conflict('That stock key already exists.', { gameId, stockKey });
+      await this.ledger(c, gameId, stockKey, eventId, 'create', stock, stock, stock, actorId);
+      return { gameId, stockKey, stock, max, created: true };
+    });
+    await this.cache.invalidate(gameId, stockKey);
+    return result;
+  }
+
+  /** Set the current stock to an exact value, clamped to the row's own max. */
+  async setStock(
+    gameId: string,
+    stockKey: string,
+    stock: number,
+    eventId: string,
+    actorId: string,
+  ): Promise<{ gameId: string; stockKey: string; stock: number; max: number; capped: boolean }> {
+    const result = await withTx(this.pg, async (c) => {
+      const upd = await c.query(
+        `WITH prev AS (
+           SELECT current_stock AS old_value, max_stock AS max FROM stock
+           WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL FOR UPDATE
+         )
+         UPDATE stock s SET current_stock = LEAST($3, prev.max), updated_at = now()
+         FROM prev WHERE s.game_id=$1 AND s.stock_key=$2
+         RETURNING prev.old_value AS old_value, s.current_stock AS new_value, prev.max AS max`,
+        [gameId, stockKey, stock],
+      );
+      if (upd.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
+      const oldValue = Number(upd.rows[0].old_value);
+      const newValue = Number(upd.rows[0].new_value);
+      const max = Number(upd.rows[0].max);
+      await this.ledger(c, gameId, stockKey, eventId, 'set_stock', stock, newValue - oldValue, newValue, actorId);
+      return { gameId, stockKey, stock: newValue, max, capped: stock > max };
+    });
+    await this.cache.invalidate(gameId, stockKey);
+    return result;
+  }
+
+  /** Soft delete: the key stops answering, keeps its values and ledger, and can be restored. */
+  async softDelete(
+    gameId: string,
+    stockKey: string,
+    eventId: string,
+    actorId: string,
+  ): Promise<{ gameId: string; stockKey: string; stock: number; linkedSerials: string[] }> {
+    const result = await withTx(this.pg, async (c) => {
+      const upd = await c.query(
+        `UPDATE stock SET deleted_at = now(), deleted_by = $3, updated_at = now()
+         WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL
+         RETURNING current_stock`,
+        [gameId, stockKey, actorId],
+      );
+      if (upd.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
+      const stock = Number(upd.rows[0].current_stock);
+      // Reported, not blocked: a linked serial keeps its count but cannot issue until restored.
+      const ser = await c.query(
+        `SELECT serial_key FROM serial WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL ORDER BY serial_key`,
+        [gameId, stockKey],
+      );
+      await this.ledger(c, gameId, stockKey, eventId, 'delete', null, 0, stock, actorId);
+      return { gameId, stockKey, stock, linkedSerials: ser.rows.map((r) => r.serial_key as string) };
+    });
+    await this.cache.invalidate(gameId, stockKey);
+    return result;
+  }
+
+  /** Undo a soft delete. The row never moved, so this restores its exact values. */
+  async restore(
+    gameId: string,
+    stockKey: string,
+    eventId: string,
+    actorId: string,
+  ): Promise<{ gameId: string; stockKey: string; stock: number; max: number }> {
+    const result = await withTx(this.pg, async (c) => {
+      const upd = await c.query(
+        `UPDATE stock SET deleted_at = NULL, deleted_by = NULL, updated_at = now()
+         WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NOT NULL
+         RETURNING current_stock, max_stock`,
+        [gameId, stockKey],
+      );
+      if (upd.rowCount === 0) {
+        const ex = await c.query(`SELECT 1 FROM stock WHERE game_id=$1 AND stock_key=$2`, [gameId, stockKey]);
+        if (ex.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
+        throw Errors.conflict('That stock key is not deleted.', { gameId, stockKey });
+      }
+      const stock = Number(upd.rows[0].current_stock);
+      await this.ledger(c, gameId, stockKey, eventId, 'restore', null, 0, stock, actorId);
+      return { gameId, stockKey, stock, max: Number(upd.rows[0].max_stock) };
+    });
+    await this.cache.invalidate(gameId, stockKey);
+    return result;
+  }
+
+  /**
+   * Destroy a soft-deleted key and its ledger, freeing the name. Irreversible.
+   *
+   * The ledger high-water mark is read inside the transaction, before the name is free: the
+   * ledger is the idempotency store, and the batched drain below must not delete rows of a key
+   * re-created mid-drain (a retried purchase would then apply twice). Linked serials are
+   * unlinked AND deleted: a NULL stock_key means "unlimited issuer", so unlinking alone would
+   * turn a capped serial into an infinite one.
+   */
+  async purge(
+    gameId: string,
+    stockKey: string,
+    actorId: string,
+  ): Promise<{ gameId: string; stockKey: string; ledgerRowsDeleted: number; severedSerials: string[] }> {
+    const { severed, maxLedgerId } = await withTx(this.pg, async (c) => {
+      const hw = await c.query(
+        `SELECT COALESCE(max(id), 0) AS max_id FROM stock_ledger WHERE game_id=$1 AND stock_key=$2`,
+        [gameId, stockKey],
+      );
+      const del = await c.query(
+        `DELETE FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NOT NULL RETURNING stock_key`,
+        [gameId, stockKey],
+      );
+      if (del.rowCount === 0) {
+        const ex = await c.query(`SELECT 1 FROM stock WHERE game_id=$1 AND stock_key=$2`, [gameId, stockKey]);
+        if (ex.rowCount === 0) throw StockErrors.keyNotFound(gameId, stockKey);
+        throw Errors.conflict('Delete the stock key before purging it.', { gameId, stockKey });
+      }
+      const sev = await c.query(
+        `UPDATE serial SET stock_key = NULL, deleted_at = now(), deleted_by = $3, updated_at = now()
+         WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL
+         RETURNING serial_key`,
+        [gameId, stockKey, actorId],
+      );
+      await c.query(
+        `UPDATE serial SET stock_key = NULL, updated_at = now()
+         WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NOT NULL`,
+        [gameId, stockKey],
+      );
+      return { severed: sev.rows.map((r) => r.serial_key as string), maxLedgerId: String(hw.rows[0].max_id) };
+    });
+
+    // Batched after commit: statement_timeout would cancel one huge DELETE on a popular key.
+    let ledgerRowsDeleted = 0;
+    for (;;) {
+      const r = await this.pg.query(
+        `DELETE FROM stock_ledger WHERE id IN (
+           SELECT id FROM stock_ledger WHERE game_id=$1 AND stock_key=$2 AND id <= $3 ORDER BY id LIMIT 5000
+         )`,
+        [gameId, stockKey, maxLedgerId],
+      );
+      ledgerRowsDeleted += r.rowCount ?? 0;
+      if ((r.rowCount ?? 0) < 5000) break;
+    }
+    await this.cache.invalidate(gameId, stockKey);
+    stockOperations.labels('purge', 'ok').inc();
+    return { gameId, stockKey, ledgerRowsDeleted, severedSerials: severed };
+  }
+
+  /** A panel mutation's ledger row: same table and audit trail as the game's writes. */
+  private async ledger(
+    c: PoolClient,
+    gameId: string,
+    stockKey: string,
+    eventId: string,
+    op: string,
+    requested: number | null,
+    applied: number,
+    newValue: number,
+    actorId: string,
+  ): Promise<void> {
+    await c.query(
+      `INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, api_key_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (game_id, stock_key, event_id) DO NOTHING`,
+      [eventId, gameId, stockKey, op, requested, applied, newValue, actorId],
+    );
   }
 }

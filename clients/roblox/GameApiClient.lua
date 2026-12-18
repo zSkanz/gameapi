@@ -25,8 +25,21 @@
 --   -- RAP: record every completed trade, read values for the UI
 --   api:recordSale("dragon-sword", 1250, 1, tostring(seller.UserId), tostring(buyer.UserId))
 --   const values = api:getRapMany({ "dragon-sword", "golden-crown" })
+--
+--   -- live configs (changed from the panel, no republish), same shape as ConfigService
+--   const config = api:getConfigAsync()
+--   config.UpdateAvailable:Connect(function() config:Refresh() end)
+--   const bossHealth = config:GetValue("bossHealth")
+--
+--   -- funnels (same shape as AnalyticsService): QUEUED and sent in batches, never one per call
+--   api:logOnboardingFunnelStep(player, 1, "Spawned")
+--   api:logFunnelStep(player, "Shop", sessionId, 2, "Opened item")
+--
+--   -- public Roblox data HttpService cannot reach (stats, users, groups, badges, passes)
+--   const info = api:getGameInfo()
 
 const HttpService = game:GetService("HttpService")
+const Players = game:GetService("Players")
 
 export type Config = {
 	baseUrl: string, -- "https://api.yourgame.com" (no trailing slash)
@@ -34,6 +47,7 @@ export type Config = {
 	gameId: string,
 	maxAttempts: number?, -- default 5
 	baseDelay: number?, -- seconds, default 0.25 (exponential backoff with jitter)
+	configPollSeconds: number?, -- how often live configs are checked; default 15, min 5
 }
 
 export type ApiError = {
@@ -98,6 +112,38 @@ export type RapItem = { itemKey: string, rap: number?, rapExact: number?, salesC
 export type SaleResult = { itemKey: string, price: number, quantity: number, rapBefore: number?, rap: number, rapExact: number, replayed: boolean }
 export type RapDay = { day: string, sales: number, volume: number, averagePrice: number, minPrice: number, maxPrice: number, rap: number }
 
+-- Funnels. Roblox reads only these three custom fields and ignores anything else; so do we.
+export type CustomFields = { CustomField01: string?, CustomField02: string?, CustomField03: string? }
+-- A player, or a raw UserId. Both accepted everywhere a player is taken.
+export type PlayerRef = Player | number
+
+type FunnelEvent = {
+	playerId: number,
+	step: number,
+	sessionId: string?,
+	at: number,
+	msSincePrev: number?,
+	customFields: CustomFields?,
+}
+type FunnelBucket = { kind: string, steps: { [number]: string }, maxStep: number, events: { FunnelEvent } }
+
+-- Shared by every config snapshot of one client: the latest published version and test overrides.
+type ConfigState = {
+	loaded: boolean,
+	polling: boolean,
+	version: number,
+	values: { [string]: any },
+	testing: { [string]: any },
+	snapshot: any, -- the ConfigSnapshot the whole server shares; nil until first requested
+	failures: number, -- consecutive failed checks, for backoff
+	lastWarnAt: number,
+}
+
+const FUNNEL_FLUSH_SIZE = 100 -- the server's per-request batch cap
+const FUNNEL_FLUSH_SECONDS = 20
+const CONFIG_POLL_SECONDS = 15 -- a changed config reaches a server within this, plus the publish
+const CONFIG_POLL_MIN_SECONDS = 5
+
 -- Server-side conditions worth retrying (with the SAME idempotency key).
 const RETRIABLE_CODES = table.freeze({
 	RATE_LIMITED = true,
@@ -120,9 +166,125 @@ export type GameApi = typeof(setmetatable(
 		_gameId: string,
 		_maxAttempts: number,
 		_baseDelay: number,
+		_configPollSeconds: number,
+		_funnelQueue: { [string]: FunnelBucket },
+		_lastStepAt: { [string]: number },
+		_config: ConfigState,
 	},
 	GameApi
 ))
+
+-- ── Config snapshots ───────────────────────────────────────────────────────────
+-- Same shape as Roblox's ConfigSnapshot (GetValue, Refresh, UpdateAvailable,
+-- GetValueChangedSignal, Outdated) and the same rule: a snapshot never changes under you.
+-- A new version only marks it Outdated and fires UpdateAvailable; values move when YOU call
+-- Refresh (between rounds, not mid-fight).
+
+const ConfigSnapshot = {}
+ConfigSnapshot.__index = ConfigSnapshot
+
+type SnapshotFields = {
+	Version: number,
+	Outdated: boolean,
+	UpdateAvailable: RBXScriptSignal,
+	_state: ConfigState,
+	_values: { [string]: any },
+	_testing: { [string]: any },
+	_updateEvent: BindableEvent,
+	_changedEvents: { [string]: BindableEvent },
+}
+
+export type ConfigSnapshot = typeof(setmetatable({} :: SnapshotFields, ConfigSnapshot))
+
+-- A private copy, so one snapshot's tables can be modified without touching another's.
+const function copy(value: any): any
+	if type(value) ~= "table" then
+		return value
+	end
+	const out = {}
+	for k, v in value do
+		out[k] = copy(v)
+	end
+	return out
+end
+
+-- Structural equality, so re-downloading an unchanged JSON config fires no change signal.
+const function deepEqual(a: any, b: any): boolean
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return a == b
+	end
+	for k, v in a do
+		if not deepEqual(v, b[k]) then
+			return false
+		end
+	end
+	for k in b do
+		if a[k] == nil then
+			return false
+		end
+	end
+	return true
+end
+
+const function newSnapshot(state: ConfigState): ConfigSnapshot
+	const updateEvent = Instance.new("BindableEvent")
+	const snapshot: ConfigSnapshot = setmetatable({
+		Version = state.version,
+		Outdated = false,
+		UpdateAvailable = updateEvent.Event,
+		_state = state,
+		_values = copy(state.values),
+		_testing = copy(state.testing),
+		_updateEvent = updateEvent,
+		_changedEvents = {},
+	}, ConfigSnapshot)
+	return snapshot
+end
+
+-- The value for a key at this snapshot's version, or nil if the key does not exist.
+function ConfigSnapshot.GetValue(self: ConfigSnapshot, key: string): any
+	const testing = self._testing[key]
+	if testing ~= nil then
+		return testing
+	end
+	return self._values[key]
+end
+
+-- Fires with the new value when a Refresh changes this key.
+function ConfigSnapshot.GetValueChangedSignal(self: ConfigSnapshot, key: string): RBXScriptSignal
+	local event = self._changedEvents[key]
+	if not event then
+		event = Instance.new("BindableEvent")
+		self._changedEvents[key] = event
+	end
+	return event.Event
+end
+
+-- Move this snapshot to the latest values (and test overrides), firing a signal per changed key.
+function ConfigSnapshot.Refresh(self: ConfigSnapshot)
+	const state = self._state
+	const before = {}
+	for key in self._changedEvents do
+		before[key] = self:GetValue(key)
+	end
+
+	self._values = copy(state.values)
+	self._testing = copy(state.testing)
+	self.Version = state.version
+	self.Outdated = false
+
+	for key, event in self._changedEvents do
+		const after = self:GetValue(key)
+		if not deepEqual(before[key], after) then
+			event:Fire(after)
+		end
+	end
+end
+
+function ConfigSnapshot._markOutdated(self: ConfigSnapshot)
+	self.Outdated = true
+	self._updateEvent:Fire()
+end
 
 function GameApi.new(config: Config): GameApi
 	assert(config.baseUrl ~= nil and config.baseUrl ~= "", "GameApi: baseUrl is required")
@@ -134,8 +296,45 @@ function GameApi.new(config: Config): GameApi
 		_gameId = config.gameId,
 		_maxAttempts = config.maxAttempts or 5,
 		_baseDelay = config.baseDelay or 0.25,
+		_configPollSeconds = math.max(CONFIG_POLL_MIN_SECONDS, config.configPollSeconds or CONFIG_POLL_SECONDS),
+		_funnelQueue = {},
+		-- Last step time per (funnel, player, session), so msSincePrev measures the PLAYER
+		-- rather than the flush interval.
+		_lastStepAt = {},
+		_config = {
+			loaded = false,
+			polling = false,
+			version = 0,
+			values = {},
+			testing = {},
+			snapshot = nil,
+			failures = 0,
+			lastWarnAt = 0,
+		},
 	}
-	return setmetatable(self, GameApi)
+	const api: GameApi = setmetatable(self, GameApi)
+
+	-- Funnel batches go out on a timer, at the size cap, when a player leaves and at shutdown.
+	task.spawn(function()
+		while true do
+			task.wait(FUNNEL_FLUSH_SECONDS)
+			pcall(api.flushFunnels, api)
+		end
+	end)
+	-- Without this every shutdown silently drops its tail, which is exactly when a player
+	-- finishes onboarding and leaves.
+	game:BindToClose(function()
+		pcall(api.flushFunnels, api)
+	end)
+	-- Flush BEFORE forgetting them, or the last step of the session leaves with the player.
+	Players.PlayerRemoving:Connect(function(player)
+		pcall(function()
+			api:flushFunnels()
+			api:_forgetPlayer(player.UserId)
+		end)
+	end)
+
+	return api
 end
 
 const function backoff(self: GameApi, attempt: number, retryAfter: string?)
@@ -154,7 +353,15 @@ const function decode(body: string): any?
 end
 
 -- One HTTP call with retries. Returns the envelope's `data`, or raises an ApiError table.
-function GameApi._request(self: GameApi, method: string, path: string, body: { [string]: any }?, idempotencyKey: string?): any
+function GameApi._request(
+	self: GameApi,
+	method: string,
+	path: string,
+	body: { [string]: any }?,
+	idempotencyKey: string?,
+	maxAttempts: number?
+): any
+	const attempts = maxAttempts or self._maxAttempts
 	const headers: { [string]: string | Secret } = { ["X-Api-Key"] = self._apiKey }
 	if body ~= nil then
 		headers["Content-Type"] = "application/json"
@@ -170,13 +377,13 @@ function GameApi._request(self: GameApi, method: string, path: string, body: { [
 	}
 
 	local lastError: ApiError = { code = "NETWORK_ERROR", message = "no attempt made", status = 0 }
-	for attempt = 1, self._maxAttempts do
+	for attempt = 1, attempts do
 		const sent, response = pcall(HttpService.RequestAsync, HttpService, request :: any)
 		if not sent then
 			-- Network failure or timeout: the mutation MAY have applied. Retrying with the
 			-- same Idempotency-Key is safe: the server replays the stored result.
 			lastError = { code = "NETWORK_ERROR", message = tostring(response), status = 0 }
-			if attempt < self._maxAttempts then
+			if attempt < attempts then
 				backoff(self, attempt, nil)
 			end
 			continue
@@ -195,7 +402,7 @@ function GameApi._request(self: GameApi, method: string, path: string, body: { [
 			details = if err then err.details else nil,
 		}
 		const retriable = RETRIABLE_STATUS[response.StatusCode] or (err ~= nil and RETRIABLE_CODES[err.code])
-		if not retriable or attempt == self._maxAttempts then
+		if not retriable or attempt == attempts then
 			break
 		end
 		backoff(self, attempt, response.Headers["retry-after"])
@@ -219,9 +426,16 @@ function GameApi.read(self: GameApi, stockKey: string): StockState
 	return self:_request("GET", `/stock/{encodeKey(stockKey)}`)
 end
 
--- Read up to 100 keys in one request.
-function GameApi.readMany(self: GameApi, stockKeys: { string }): BatchResult
+-- Read up to 100 keys in one request: one call for a whole shop refresh instead of one per
+-- item. Unknown keys come back in `missing` instead of failing the call.
+function GameApi.batchRead(self: GameApi, stockKeys: { string }): BatchResult
 	return self:_request("POST", "/stock/batch", { stockKeys = stockKeys })
+end
+GameApi.readMany = GameApi.batchRead
+
+-- Every stock key of this game, paginated (limit max 1000).
+function GameApi.listStock(self: GameApi, limit: number?, offset: number?): Page<{ stockKey: string, stock: number, max: number }>
+	return self:_request("GET", `/stock?limit={limit or 100}&offset={offset or 0}`)
 end
 
 -- Purchase. `decremented` tells how many units were really taken (0 when sold out).
@@ -257,6 +471,11 @@ end
 
 function GameApi.readSerial(self: GameApi, serialKey: string): SerialState
 	return self:_request("GET", `/serial/{encodeKey(serialKey)}`)
+end
+
+-- Every serial issuer of this game, paginated (limit max 1000).
+function GameApi.listSerials(self: GameApi, limit: number?, offset: number?): Page<SerialState>
+	return self:_request("GET", `/serial?limit={limit or 100}&offset={offset or 0}`)
 end
 
 -- Hand out the next number. Raises SERIAL_EXHAUSTED when the max or the linked stock runs out.
@@ -430,6 +649,287 @@ end
 
 function GameApi.setRap(self: GameApi, itemKey: string, rap: number): RapItem
 	return self:_request("POST", `/rap/{encodeKey(itemKey)}/set`, { rap = rap })
+end
+
+-- ── Roblox data ────────────────────────────────────────────────────────────────
+-- Public Roblox data a game server cannot read itself (HttpService refuses roblox.com). Works
+-- for ANY experience, user or group. Cached server-side (60s for live stats, up to 10 minutes
+-- for profiles and groups). Something Roblox does not have raises NOT_FOUND.
+
+-- "1,2,3" with every id as an integer: tostring(1e10) would give "1e+10".
+const function csvIds(ids: { number }): string
+	const parts = {}
+	for i, id in ids do
+		parts[i] = string.format("%d", id)
+	end
+	return table.concat(parts, ",")
+end
+
+-- Cursors are opaque tokens, so they are URL-encoded.
+const function withCursor(path: string, cursor: string?): string
+	return if cursor then `{path}?cursor={HttpService:UrlEncode(cursor)}` else path
+end
+
+-- Stats for up to 50 experiences: playing, visits, favorites, votes, likeRatio, name, creator...
+function GameApi.getUniverses(self: GameApi, universeIds: { number }): any
+	return self:_request("GET", `/roblox/universes?ids={csvIds(universeIds)}`)
+end
+
+-- One experience's stats, this game's by default. nil in an unpublished place (GameId 0).
+function GameApi.getGameInfo(self: GameApi, universeId: number?): any
+	const id = universeId or game.GameId
+	if id == 0 then
+		return nil
+	end
+	return self:_request("GET", `/roblox/universes?ids={csvIds({ id })}`).items[1]
+end
+
+-- A place id (roblox.com/games/<id>) -> its universe id, or nil.
+function GameApi.getUniverseIdFromPlace(self: GameApi, placeId: number): number?
+	return self:_request("GET", `/roblox/places/{string.format("%d", placeId)}/universe`).universeId
+end
+
+-- An experience's badges with award statistics, 100 per page. Returns { items, nextCursor }.
+function GameApi.getBadges(self: GameApi, universeId: number?, cursor: string?): any
+	const id = universeId or game.GameId
+	if id == 0 then
+		return { items = {}, nextCursor = nil }
+	end
+	return self:_request("GET", withCursor(`/roblox/universes/{string.format("%d", id)}/badges`, cursor))
+end
+
+-- An experience's game passes with price (nil when not for sale), 100 per page.
+function GameApi.getGamePasses(self: GameApi, universeId: number?, cursor: string?): any
+	const id = universeId or game.GameId
+	if id == 0 then
+		return { items = {}, nextCursor = nil }
+	end
+	return self:_request("GET", withCursor(`/roblox/universes/{string.format("%d", id)}/game-passes`, cursor))
+end
+
+-- Up to 100 users by id. Returns { items, missing }.
+function GameApi.getUsers(self: GameApi, userIds: { number }): any
+	return self:_request("GET", `/roblox/users?ids={csvIds(userIds)}`)
+end
+
+-- Up to 100 users by username (case-insensitive). Unknown names are listed in `missing`.
+function GameApi.getUsersByUsername(self: GameApi, usernames: { string }): any
+	const names = {}
+	for i, name in usernames do
+		names[i] = HttpService:UrlEncode(name)
+	end
+	return self:_request("GET", `/roblox/users/by-username?names={table.concat(names, ",")}`)
+end
+
+-- One full profile (description, createdAt, friends, followers...), online or not.
+function GameApi.getUser(self: GameApi, userId: number): any
+	return self:_request("GET", `/roblox/users/{string.format("%d", userId)}`)
+end
+
+-- Every Roblox group a user is in, with their role. Returns { userId, items }.
+function GameApi.getUserGroups(self: GameApi, userId: number): any
+	return self:_request("GET", `/roblox/users/{string.format("%d", userId)}/groups`)
+end
+
+-- One Roblox group: name, owner, memberCount, shout, roles. (getGroup is the API's own guilds.)
+function GameApi.getRobloxGroup(self: GameApi, groupId: number): any
+	return self:_request("GET", `/roblox/groups/{string.format("%d", groupId)}`)
+end
+
+-- ── Live configs ───────────────────────────────────────────────────────────────
+-- Values changed from the panel without republishing: flags, prices, drop rates. One
+-- background check per server every configPollSeconds (backing off while the API fails),
+-- downloading only when the version changed. Needs a key with config:read.
+
+-- One attempt when polling: the loop itself is the retry.
+function GameApi._loadConfig(self: GameApi, attempts: number?): boolean
+	const state = self._config
+	const data = self:_request("GET", `/config?knownVersion={string.format("%d", state.version)}`, nil, nil, attempts)
+	state.loaded = true
+	-- Only ever forward: another API worker can briefly answer one version behind.
+	if data.changed and data.version > state.version then
+		state.version = data.version
+		state.values = data.entries or {}
+		return true
+	end
+	return false
+end
+
+-- The server's snapshot of the live config. Yields on the first call and raises only if the
+-- config never loaded; after that an unreachable API just keeps the last values. Every call
+-- returns the SAME snapshot, so Refresh is server-wide: refresh from one place.
+function GameApi.getConfigAsync(self: GameApi): ConfigSnapshot
+	const state = self._config
+	if not state.loaded then
+		self:_loadConfig()
+	end
+	if state.snapshot == nil then
+		state.snapshot = newSnapshot(state)
+	end
+
+	if not state.polling then
+		state.polling = true
+		task.spawn(function()
+			-- Jitter the first check so servers started together do not poll in lockstep.
+			task.wait(self._configPollSeconds * (0.5 + math.random()))
+			while true do
+				const ok, result = pcall(self._loadConfig, self, 1)
+				if ok then
+					state.failures = 0
+					if result then
+						(state.snapshot :: ConfigSnapshot):_markOutdated()
+					end
+				else
+					state.failures += 1
+					-- Visible, but not every round: a revoked key or missing config:read should show.
+					if os.clock() - state.lastWarnAt > 300 then
+						state.lastWarnAt = os.clock()
+						warn(`[GameApi] config check failing ({state.failures} in a row), keeping version {state.version}: {result}`)
+					end
+				end
+				-- Back off while failing (x2 per failure, capped at 5 minutes), with a little jitter.
+				const delay = self._configPollSeconds * math.min(2 ^ state.failures, 300 / self._configPollSeconds)
+				task.wait(delay * (0.9 + math.random() * 0.2))
+			end
+		end)
+	end
+
+	return state.snapshot :: ConfigSnapshot
+end
+
+-- Override a key on THIS server only (try a value live or in Studio). Applies after Refresh.
+function GameApi.setConfigTestingValue(self: GameApi, key: string, value: any)
+	self._config.testing[key] = value
+	if self._config.snapshot ~= nil then
+		(self._config.snapshot :: ConfigSnapshot):_markOutdated()
+	end
+end
+
+-- Remove a testing override; the published value applies again after Refresh.
+function GameApi.clearConfigTestingValue(self: GameApi, key: string)
+	self._config.testing[key] = nil
+	if self._config.snapshot ~= nil then
+		(self._config.snapshot :: ConfigSnapshot):_markOutdated()
+	end
+end
+
+-- ── Funnels ────────────────────────────────────────────────────────────────────
+-- Same shape as AnalyticsService, but QUEUED: a Roblox server gets ~500 HTTP requests per
+-- minute for everything, and a 6-step funnel across 30 players is 180 events on its own.
+
+function GameApi._queueFunnelStep(
+	self: GameApi,
+	funnelName: string,
+	kind: string,
+	player: PlayerRef,
+	sessionId: string?,
+	step: number,
+	stepName: string?,
+	customFields: CustomFields?
+)
+	local bucket = self._funnelQueue[funnelName]
+	if not bucket then
+		-- maxStep is tracked explicitly: steps arrive in any order, so `steps` has holes and
+		-- the length operator is undefined on it.
+		bucket = { kind = kind, steps = {}, maxStep = 0, events = {} }
+		self._funnelQueue[funnelName] = bucket
+	end
+	const b = bucket :: FunnelBucket
+
+	-- Step names ride along on every flush: that is what makes the funnel auto-create.
+	if stepName then
+		b.steps[step] = stepName
+	end
+	if step > b.maxStep then
+		b.maxStep = step
+	end
+
+	const userId: number = if typeof(player) == "Instance" then (player :: Player).UserId else player :: number
+
+	-- Milliseconds: UnixTimestamp is whole seconds, too coarse for sub-second transitions.
+	const nowMs = DateTime.now().UnixTimestampMillis
+	const runKey = `{funnelName}|{string.format("%d", userId)}|{sessionId or ""}`
+	const prev = self._lastStepAt[runKey]
+	self._lastStepAt[runKey] = nowMs
+
+	table.insert(b.events, {
+		playerId = userId,
+		step = step,
+		sessionId = sessionId,
+		at = math.floor(nowMs / 1000), -- the server takes unix SECONDS
+		-- nil when the previous step was not seen here; the server leaves nil out of averages.
+		msSincePrev = if prev then math.max(0, nowMs - prev) else nil,
+		customFields = customFields,
+	})
+
+	if #b.events >= FUNNEL_FLUSH_SIZE then
+		self:flushFunnels()
+	end
+end
+
+-- Drop a player's step timings once they are gone, so the table does not grow forever.
+function GameApi._forgetPlayer(self: GameApi, userId: number)
+	const needle = `|{string.format("%d", userId)}|`
+	for key in self._lastStepAt do
+		if string.find(key, needle, 1, true) then
+			self._lastStepAt[key] = nil
+		end
+	end
+end
+
+-- The one unnamed funnel per experience. Mirrors LogOnboardingFunnelStepEvent.
+function GameApi.logOnboardingFunnelStep(self: GameApi, player: PlayerRef, step: number, stepName: string?, customFields: CustomFields?)
+	self:_queueFunnelStep("onboarding", "onboarding", player, nil, step, stepName, customFields)
+end
+
+-- A named, repeatable funnel (max 10 per game). Mirrors LogFunnelStepEvent.
+-- funnelSessionId ties one attempt together; omit it for a once-per-player funnel.
+function GameApi.logFunnelStep(
+	self: GameApi,
+	player: PlayerRef,
+	funnelName: string,
+	funnelSessionId: string?,
+	step: number,
+	stepName: string?,
+	customFields: CustomFields?
+)
+	self:_queueFunnelStep(funnelName, "custom", player, funnelSessionId, step, stepName, customFields)
+end
+
+-- Every funnel this game has logged, with its step count and last event time.
+function GameApi.listFunnels(self: GameApi): any
+	return self:_request("GET", "/funnel")
+end
+
+-- Send everything queued. Safe to call by hand; with nothing queued it does nothing.
+function GameApi.flushFunnels(self: GameApi)
+	for funnelName, bucket in self._funnelQueue do
+		if #bucket.events == 0 then
+			continue
+		end
+		-- Take the batch BEFORE the request, so a retry never resends events queued meanwhile.
+		const events = bucket.events
+		bucket.events = {}
+
+		const steps = {}
+		for i = 1, bucket.maxStep do
+			steps[i] = bucket.steps[i] or `Step {i}`
+		end
+
+		-- No Idempotency-Key: the server dedupes on (funnel, player, session, step).
+		const ok, err = pcall(function()
+			self:_request("POST", "/funnel/log", {
+				funnelName = funnelName,
+				kind = bucket.kind,
+				steps = if bucket.maxStep > 0 then steps else nil,
+				events = events,
+			})
+		end)
+		if not ok then
+			-- Analytics must never break the game: drop the batch and say so.
+			warn(`[GameApi] funnel flush failed for {funnelName}, dropped {#events} events: {err}`)
+		end
+	end
 end
 
 return table.freeze(GameApi)

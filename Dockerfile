@@ -6,6 +6,9 @@ RUN npm ci
 COPY tsconfig.json ./
 COPY scripts ./scripts
 COPY src ./src
+# Build-time only: the panel's Client tab inlines clients/roblox/GameApiClient.lua with Vite's
+# ?raw import, so the file must exist when `vite build` runs. It never ships to the runtime stage.
+COPY clients ./clients
 RUN npm run build && npm prune --omit=dev
 
 # ---- runtime stage ----

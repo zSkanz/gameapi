@@ -22,6 +22,30 @@ export const PROJECT_PERMISSIONS = [
   'groups:write',
   'rap:read',
   'rap:write',
+  'funnel:read',
+  'funnel:write',
+  'config:read',
+  'config:write',
+] as const;
+
+/**
+ * What a key used by game servers may hold: game data only, never administration. The panel
+ * mints keys from this list; it is also the default set for a new key (minus config:write,
+ * which changes what every live server reads and is opt-in).
+ */
+export const GAME_KEY_PERMISSIONS = [
+  'stock:read',
+  'stock:write',
+  'serial:read',
+  'serial:write',
+  'groups:read',
+  'groups:write',
+  'rap:read',
+  'rap:write',
+  'funnel:read',
+  'funnel:write',
+  'config:read',
+  'config:write',
 ] as const;
 
 /** Only meaningful in global roles (platform administration). */
@@ -55,6 +79,10 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'groups:write': 'Create and change groups, members, roles, data, balances and inventory.',
   'rap:read': 'Read item RAP (recent average price) and sales history.',
   'rap:write': 'Record item sales that move the RAP.',
+  'funnel:read': 'Read funnel analytics.',
+  'funnel:write': 'Log funnel steps; rename and delete funnels.',
+  'config:read': 'Read the published live config.',
+  'config:write': 'Edit, publish and restore live configs.',
   'projects:create': 'Create new projects.',
   'users:read': 'List and see every user.',
   'users:manage': 'Create, disable and reset users.',

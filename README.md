@@ -2,8 +2,11 @@
 
 HTTP API for Roblox game servers and the people who run them. Many game servers call it at
 once; every mutation is atomic and exactly-once. Modules: **Limited Stock**, **Serial
-numbers**, **Groups** (guilds, clans, parties) and **RAP** (recent average price of items). Access is organised in **projects** (each groups games, people and API keys) with
-**roles per project** and **global roles**.
+numbers**, **Groups** (guilds, clans, parties), **RAP** (recent average price of items),
+**Funnels** (onboarding/conversion analytics), **Live configs** (values changed without a
+republish) and **Roblox data** (public stats, users, groups, badges, passes). Access is
+organised in **projects** (each groups games, people and API keys) with **roles per project**
+and **global roles**, and there is a web **admin panel** at `/panel`.
 
 - **Runtime:** TypeScript + Fastify 5 (Node 22)
 - **Datastore:** PostgreSQL is the single source of truth. Redis holds the rate limiter and
@@ -22,7 +25,7 @@ docker compose up --build         # postgres + redis + api on http://localhost:3
 ```
 
 Migrations run automatically at boot (advisory-locked). Then create the first person with
-full access:
+full access (they can sign in to the panel at `/panel` with this e-mail):
 
 ```bash
 # Docker
@@ -110,6 +113,10 @@ kind. Roles are ranked 1–254; the leader holds the built-in `leader` role (255
 only act on members and roles ranked below you, and only grant permissions you hold. Without
 `actorId` the game server acts with full power.
 
+| `POST funnel/log` · `GET funnel` · `GET funnel/{name}` | Batched funnel steps (mirrors AnalyticsService), funnel list and conversion |
+| `GET config?knownVersion=N` | Live config values; only downloads when the version changed |
+| `GET roblox/universes` · `roblox/users` · `roblox/groups/{id}` · … | Public Roblox data a game server cannot fetch itself (cached) |
+
 Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and
 429/503 send `Retry-After`.
 
@@ -131,6 +138,26 @@ const api = GameApi.new({
 api:getOrCreate("excalibur", 1000)
 const ok, result = pcall(api.decrease, api, "excalibur", 1)
 ```
+
+## Admin panel
+
+A React panel served by the API at **`/panel`** (built with `npm run build`). People sign in
+with their account e-mail; the session is an `HttpOnly`, `SameSite=Strict` `__Host-` cookie
+kept in Redis, and every state-changing request is checked against `PANEL_ORIGIN`. New
+accounts get a generated password that must be changed at first sign-in.
+
+The panel uses the same access model as the API, so there is one set of rules:
+
+| Account type | Meaning |
+|---|---|
+| **owner** | Holds `global:super_admin`: everything, including accounts and purge |
+| **admin** | Holds a global role (`global:operator` by default): runs every game's data, not keys or accounts |
+| **member** | No global role: sees only the projects they were added to, with their role there |
+
+Inside a game, each tab and button follows the person's role in the game's project (stock,
+serials, funnels, configs, API keys, Discord log, Roblox link). Keys minted in the panel are
+pinned to that one game. Stock keys, serials, funnels and games are soft-deleted first and
+can be restored; purging (irreversible) needs full control of the project.
 
 ## Scale
 

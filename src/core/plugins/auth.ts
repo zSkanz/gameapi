@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AuthService } from '../auth/auth-service';
 import { Errors } from '../errors/app-error';
+import { readSessionCookie } from '../auth/cookie';
+import { PanelSessions } from '../auth/session';
 
 /** Credential from `Authorization: Bearer <token>` or `X-Api-Key: <token>`. */
 export function presentedToken(req: FastifyRequest): string | null {
@@ -23,9 +25,33 @@ export function presentedToken(req: FastifyRequest): string | null {
 export async function authPlugin(app: FastifyInstance): Promise<void> {
   const service = new AuthService(app.pg, app.config.apiKeys, app.config.env.AUTH_CACHE_TTL_SECONDS * 1000);
   app.decorate('auth', service);
+  const { env } = app.config;
+  const sessions = new PanelSessions(
+    app.redis,
+    env.REDIS_KEY_PREFIX,
+    env.PANEL_SESSION_IDLE_MINUTES * 60,
+    env.PANEL_SESSION_ABSOLUTE_HOURS * 3600,
+  );
+  app.decorate('panelSessions', sessions);
 
   app.addHook('onRequest', async (req) => {
     if (req.routeOptions.config?.public) return;
+
+    // Panel routes: session cookie only, never a bearer token or API key. A route that forgets
+    // `config.session` falls through to the API path, where the panel gate refuses it.
+    const mode = req.routeOptions.config?.session;
+    if (mode) {
+      const raw = readSessionCookie(req.headers.cookie);
+      const sess = raw ? await sessions.resolve(raw) : null;
+      const principal = sess ? await service.resolveUser(sess.userId) : null;
+      if (!sess || !principal) {
+        if (mode === 'anon') return; // login/logout work without a session
+        throw Errors.panelSessionInvalid();
+      }
+      req.panel = sess;
+      req.principal = principal;
+      return;
+    }
 
     const token = presentedToken(req);
     const principal = token ? await service.resolve(token) : null;

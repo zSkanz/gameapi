@@ -22,6 +22,20 @@ function readSecret(name: string): string | undefined {
   return v === '' ? undefined : v;
 }
 
+const LOCAL_PROXIES = 'loopback,uniquelocal';
+
+/**
+ * TRUST_PROXY -> fastify's trustProxy: WHICH peer addresses may set X-Forwarded-For. Never a hop
+ * count or `true` (fastify >= 5.12.1 ignores numeric trustProxy, GHSA-3m5p-2c4r-xxw2). The old
+ * spellings (true, 1, any count) map to the addresses Caddy connects from. 0/false = trust nobody.
+ */
+export function trustProxyFrom(raw: string): string | false {
+  const v = raw.trim();
+  if (v === '' || v === '0' || v === 'false' || v === 'no') return false;
+  if (v === 'true' || v === 'yes' || /^\d+$/.test(v)) return LOCAL_PROXIES;
+  return v;
+}
+
 const boolish = z
   .string()
   .transform((v) => v === 'true' || v === '1' || v === 'yes')
@@ -37,7 +51,7 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** Log one line per request. Turn off under very high traffic (errors are still logged). */
   LOG_REQUESTS: boolish.default(true),
-  TRUST_PROXY: boolish.default(true),
+  TRUST_PROXY: z.string().default('1').transform(trustProxyFrom),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(16_384),
   METRICS_ENABLED: boolish.default(true),
@@ -65,6 +79,31 @@ const EnvSchema = z.object({
   AUTH_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(30),
   /** In-process cache of game/project status (seconds). 0 disables. */
   GAME_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(5),
+
+  /** Days of raw funnel events to keep (0 = forever). */
+  FUNNEL_RETENTION_DAYS: z.coerce.number().int().min(0).default(30),
+
+  // ---- admin panel ----
+  /** Public origin of the panel (scheme://host[:port]); mutations must come from it. Required in production. */
+  PANEL_ORIGIN: z
+    .string()
+    .url()
+    .transform((v) => new URL(v).origin)
+    .optional(),
+  PANEL_SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(480),
+  PANEL_SESSION_ABSOLUTE_HOURS: z.coerce.number().int().positive().default(168),
+  PANEL_LOGIN_MAX_PER_IP: z.coerce.number().int().positive().default(20),
+  /** Above per-IP on purpose: one host must hit its own bucket before it can lock an account. */
+  PANEL_LOGIN_MAX_PER_USER: z.coerce.number().int().positive().default(50),
+  PANEL_LOGIN_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV === 'production') {
+    if (!env.PANEL_ORIGIN) {
+      ctx.addIssue({ code: 'custom', path: ['PANEL_ORIGIN'], message: 'is required in production' });
+    } else if (!env.PANEL_ORIGIN.startsWith('https://')) {
+      ctx.addIssue({ code: 'custom', path: ['PANEL_ORIGIN'], message: 'must be https in production (the session cookie is Secure)' });
+    }
+  }
 });
 
 export interface AppConfig {

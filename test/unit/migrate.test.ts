@@ -14,6 +14,18 @@ describe('migrations', () => {
       'core/db/sql/004_statement_timeout.sql',
       'modules/groups/sql/005_groups.sql',
       'modules/rap/sql/006_rap.sql',
+      'modules/stock/sql/007_stock_soft_delete.sql',
+      'modules/serial/sql/008_serial_soft_delete.sql',
+      'core/db/sql/009_game_soft_delete.sql',
+      'modules/panel/sql/010_game_webhook.sql',
+      'modules/panel/sql/011_game_roblox.sql',
+      'modules/funnel/sql/012_funnel_init.sql',
+      'modules/panel/sql/013_game_roblox_optional_key.sql',
+      'modules/config/sql/014_game_config.sql',
+      'modules/serial/sql/015_serial_stock_link_idx.sql',
+      'modules/stock/sql/016_stock_ledger_key_id_idx.sql',
+      'modules/serial/sql/017_serial_ledger_key_id_idx.sql',
+      'core/db/sql/018_panel_access.sql',
     ]);
   });
 

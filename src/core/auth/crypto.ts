@@ -14,26 +14,23 @@ function scrypt(password: string, salt: Buffer, keylen: number, opts: ScryptOpti
   );
 }
 
-const SCRYPT = { N: 16_384, r: 8, p: 1, keylen: 32 };
+import { hashPassword as hashPasswordV2, verifyPassword as verifyPasswordV2 } from './password';
 
-/** Password hash: `scrypt$N$r$p$saltB64$hashB64` (no extra dependency, memory-hard). */
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16);
-  const key = await scrypt(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
-  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString('base64')}$${key.toString('base64')}`;
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+/** Legacy hashes from before the panel merge: `scrypt$N$r$p$saltB64$hashB64` (6 parts). */
+async function verifyLegacy(password: string, stored: string): Promise<boolean> {
   const parts = stored.split('$');
-  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
   const [, n, r, p, saltB64, hashB64] = parts as [string, string, string, string, string, string];
   const expected = Buffer.from(hashB64, 'base64');
-  const key = await scrypt(password, Buffer.from(saltB64, 'base64'), expected.length, {
-    N: Number(n),
-    r: Number(r),
-    p: Number(p),
-  });
+  const key = await scrypt(password, Buffer.from(saltB64, 'base64'), expected.length, { N: Number(n), r: Number(r), p: Number(p) });
   return key.length === expected.length && timingSafeEqual(key, expected);
+}
+
+/** One password format for people (see ./password.ts): scrypt, bounded concurrency, NFKC. */
+export const hashPassword = hashPasswordV2;
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (stored.split('$').length === 6) return verifyLegacy(password, stored);
+  return verifyPasswordV2(password, stored);
 }
 
 /** A hash of a random password, used to keep login timing equal when the e-mail is unknown. */

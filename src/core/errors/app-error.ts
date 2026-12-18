@@ -14,9 +14,10 @@ export class AppError extends Error {
     code: string,
     statusCode: number,
     message: string,
-    opts: { details?: Record<string, unknown>; retryAfter?: number } = {},
+    opts: { details?: Record<string, unknown>; retryAfter?: number; cause?: unknown } = {},
   ) {
-    super(message);
+    // `cause` keeps the underlying failure in the logs; it is never sent to the client.
+    super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = 'AppError';
     this.code = code;
     this.statusCode = statusCode;
@@ -44,8 +45,8 @@ export const Errors = {
   conflict: (message = 'The resource already exists or conflicts with another one.', details?: Record<string, unknown>) =>
     new AppError('CONFLICT', 409, message, { details }),
   rateLimited: (retryAfter: number) => new AppError('RATE_LIMITED', 429, 'Rate limit exceeded.', { retryAfter }),
-  unavailable: (message = 'A backing datastore is temporarily unavailable.', retryAfter = 1) =>
-    new AppError('SERVICE_UNAVAILABLE', 503, message, { retryAfter }),
+  unavailable: (message = 'A backing datastore is temporarily unavailable.', retryAfter = 1, cause?: unknown) =>
+    new AppError('SERVICE_UNAVAILABLE', 503, message, { retryAfter, cause }),
   internal: (message = 'Internal error.') => new AppError('INTERNAL_ERROR', 500, message),
 
   // ---- tenancy ----
@@ -74,5 +75,20 @@ export const Errors = {
   privilegeEscalation: (missing: string[]) =>
     new AppError('PRIVILEGE_ESCALATION', 403, 'You cannot grant permissions you do not hold yourself.', {
       details: { missing },
+    }),
+
+  // ---- panel (cookie sessions) ----
+  panelSessionInvalid: () => new AppError('PANEL_SESSION_INVALID', 401, 'Your session has expired. Sign in again.'),
+  /** One message for every cause: wrong user, wrong password, disabled. */
+  panelLoginFailed: () => new AppError('PANEL_LOGIN_FAILED', 401, 'Incorrect e-mail or password.'),
+  panelLoginThrottled: (retryAfter: number) =>
+    new AppError('PANEL_LOGIN_THROTTLED', 429, 'Too many sign-in attempts. Wait a moment and try again.', { retryAfter }),
+  panelPasswordChangeRequired: () =>
+    new AppError('PANEL_PASSWORD_CHANGE_REQUIRED', 403, 'You must set a new password before continuing.'),
+
+  // ---- funnel ----
+  funnelNotFound: (gameId: string, funnelName: string) =>
+    new AppError('FUNNEL_NOT_FOUND', 404, 'No such funnel. It is created by the first event that names it.', {
+      details: { gameId, funnelName },
     }),
 };

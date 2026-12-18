@@ -54,6 +54,22 @@ permissions[])`, `user_session`, `audit_log`.
 - Passwords: scrypt (N=16384, r=8). Sessions and API keys: 256-bit random, stored as sha256.
   Login timing is the same for unknown e-mails.
 - Pre-existing games were migrated into one project each (same id) so nothing lost access.
+- An API key can be pinned to one game (`api_key.game_id`): it then cannot address the other
+  games of its project. Keys minted in the admin panel are always pinned.
+
+### Admin panel
+
+`/panel` is a React SPA (Vite, `src/panel-ui`) served from memory by the API, talking to
+`/v1/panel/*`. Those routes take **only** a session cookie (`config.session`); a bearer token
+or API key on them is refused, and a cookie on any other route is ignored. The cookie maps to
+a Redis session (idle + absolute expiry, a per-user generation counter for "revoke all");
+the person's principal is built from the same roles as the API and cached like any other
+credential. Account types are derived, never stored: owner = `global:super_admin`, admin =
+another global role (`global:operator` by default), member = project roles only. Every panel
+guard (`panelGame(perm)`, `panelGlobal(perm)`) checks the same permissions as the API against
+the game's project, and a game you cannot see is a 404. Mutating requests must carry an
+`Origin` equal to `PANEL_ORIGIN`, and new or reset passwords must be changed before anything
+else is reachable.
 
 ## 5. Stock and serial correctness
 
@@ -80,6 +96,13 @@ the ledger `UNIQUE(game_id, serial_key, event_id)` makes it exactly-once.
 
 The Redis read cache is deleted after every committed change, so a caller always reads its
 own write.
+
+Soft delete (`deleted_at`) is the only liveness signal for stock keys, serials, funnels and
+games: every game-facing read and write filters it, so a deleted key answers 404 and a deleted
+game stops authenticating its pinned keys. Restore is a pure un-delete. Purge requires a prior
+soft delete, takes the ledger high-water mark inside its transaction and drains the ledger in
+batches afterwards, so a key re-created mid-drain keeps its own idempotency rows. Purging a
+stock also deletes the serials linked to it (a NULL link would mean "unlimited").
 
 ## 6. Data and migrations
 

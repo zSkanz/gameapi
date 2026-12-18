@@ -33,6 +33,7 @@ export interface SerialListItem {
   stockKey: string | null;
   issued: number;
   remaining: number | null;
+  deletedAt: string | null;
 }
 
 /** Future issues still possible, given a max cap and/or a linked stock's current value. */
@@ -70,8 +71,10 @@ export class SerialRepository {
     const r = await exec.query(
       `SELECT s.start_num, s.next_num, s.max_num, s.stock_key, st.current_stock AS stock_current
        FROM serial s
-       LEFT JOIN stock st ON st.game_id = s.game_id AND st.stock_key = s.stock_key
-       WHERE s.game_id=$1 AND s.serial_key=$2`,
+       -- deleted_at in the ON clause, not the WHERE: in the WHERE it would turn this into an
+       -- INNER JOIN and hide every unlinked serial. A deleted linked stock reads as 0.
+       LEFT JOIN stock st ON st.game_id = s.game_id AND st.stock_key = s.stock_key AND st.deleted_at IS NULL
+       WHERE s.game_id=$1 AND s.serial_key=$2 AND s.deleted_at IS NULL`,
       [gameId, serialKey],
     );
     if (r.rowCount === 0) return null;
@@ -108,17 +111,22 @@ export class SerialRepository {
       const ins = await c.query(
         `INSERT INTO serial (game_id, serial_key, start_num, next_num, max_num, stock_key, created_by)
          VALUES ($1, $2, $3, $3, $4, $5, $6)
-         ON CONFLICT (game_id, serial_key) DO NOTHING
+         ON CONFLICT (game_id, serial_key) DO UPDATE
+           SET start_num = EXCLUDED.start_num, next_num = EXCLUDED.start_num, max_num = EXCLUDED.max_num,
+               stock_key = EXCLUDED.stock_key, created_by = EXCLUDED.created_by,
+               created_at = now(), updated_at = now(), deleted_at = NULL, deleted_by = NULL
+           WHERE serial.deleted_at IS NOT NULL
          RETURNING serial_key`,
         [gameId, serialKey, opts.start, opts.max, opts.stockKey, keyId],
       );
       if ((ins.rowCount ?? 0) === 0) return false;
-      const count = await c.query(`SELECT COUNT(*) AS n FROM serial WHERE game_id=$1`, [gameId]);
+      const count = await c.query(`SELECT COUNT(*) AS n FROM serial WHERE game_id=$1 AND deleted_at IS NULL`, [gameId]);
       if (Number(count.rows[0].n) > maxKeys) throw Errors.quotaExceeded(gameId, maxKeys);
       return true;
     });
     const state = await this.readState(this.pg, gameId, serialKey);
-    return { ...state!, created };
+    if (!state) throw SerialErrors.notFound(gameId, serialKey); // deleted between the two steps
+    return { ...state, created };
   }
 
   // ---------------------------------------------------------------- issue
@@ -145,7 +153,8 @@ export class SerialRepository {
 
       // 2) lock the serial and check the caps
       const s = await c.query(
-        `SELECT next_num, max_num, stock_key FROM serial WHERE game_id=$1 AND serial_key=$2 FOR UPDATE`,
+        `SELECT next_num, max_num, stock_key FROM serial
+         WHERE game_id=$1 AND serial_key=$2 AND deleted_at IS NULL FOR UPDATE`,
         [gameId, serialKey],
       );
       if (s.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
@@ -165,7 +174,7 @@ export class SerialRepository {
       if (stockKey) {
         const u = await c.query(
           `UPDATE stock SET current_stock = current_stock - 1, updated_at = now()
-           WHERE game_id=$1 AND stock_key=$2 AND current_stock > 0
+           WHERE game_id=$1 AND stock_key=$2 AND current_stock > 0 AND deleted_at IS NULL
            RETURNING current_stock`,
           [gameId, stockKey],
         );
@@ -198,21 +207,148 @@ export class SerialRepository {
     return state;
   }
 
+  // ================================================================ panel (control plane)
+
+  /** Edit an issuer. `start`/`next` are never editable: moving them back re-issues a number. */
+  async update(
+    gameId: string,
+    serialKey: string,
+    patch: { max?: number | null; stockKey?: string | null },
+  ): Promise<SerialState> {
+    return withTx(this.pg, async (c) => {
+      const cur = await c.query(
+        `SELECT next_num FROM serial WHERE game_id=$1 AND serial_key=$2 AND deleted_at IS NULL FOR UPDATE`,
+        [gameId, serialKey],
+      );
+      if (cur.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
+      const next = Number(cur.rows[0].next_num);
+      if (patch.max !== undefined && patch.max !== null && patch.max < next - 1) {
+        throw Errors.conflict(`max cannot be below the ${next - 1} serials already issued.`, {
+          gameId,
+          serialKey,
+          issued: next - 1,
+        });
+      }
+      if (patch.stockKey !== undefined && patch.stockKey !== null) {
+        const st = await c.query(`SELECT 1 FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL`, [
+          gameId,
+          patch.stockKey,
+        ]);
+        if (st.rowCount === 0) {
+          throw Errors.conflict('Cannot link to a stock key that does not exist or is deleted.', {
+            gameId,
+            stockKey: patch.stockKey,
+          });
+        }
+      }
+      await c.query(
+        `UPDATE serial SET
+           max_num   = CASE WHEN $3::boolean THEN $4::bigint ELSE max_num END,
+           stock_key = CASE WHEN $5::boolean THEN $6::text ELSE stock_key END,
+           updated_at = now()
+         WHERE game_id=$1 AND serial_key=$2`,
+        [gameId, serialKey, patch.max !== undefined, patch.max ?? null, patch.stockKey !== undefined, patch.stockKey ?? null],
+      );
+      const state = await this.readState(c, gameId, serialKey);
+      if (!state) throw SerialErrors.notFound(gameId, serialKey);
+      return state;
+    });
+  }
+
+  async softDelete(gameId: string, serialKey: string, actorId: string): Promise<SerialState> {
+    const upd = await this.pg.query(
+      `UPDATE serial SET deleted_at = now(), deleted_by = $3, updated_at = now()
+       WHERE game_id=$1 AND serial_key=$2 AND deleted_at IS NULL
+       RETURNING start_num, next_num, max_num, stock_key`,
+      [gameId, serialKey, actorId],
+    );
+    if (upd.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
+    const row = upd.rows[0];
+    const start = Number(row.start_num);
+    const next = Number(row.next_num);
+    return {
+      gameId,
+      serialKey,
+      start,
+      next,
+      max: row.max_num == null ? null : Number(row.max_num),
+      stockKey: row.stock_key ?? null,
+      issued: next - start,
+      remaining: 0, // deleted: nothing more can be issued
+    };
+  }
+
+  async restore(gameId: string, serialKey: string): Promise<SerialState> {
+    return withTx(this.pg, async (c) => {
+      const upd = await c.query(
+        `UPDATE serial SET deleted_at = NULL, deleted_by = NULL, updated_at = now()
+         WHERE game_id=$1 AND serial_key=$2 AND deleted_at IS NOT NULL RETURNING serial_key`,
+        [gameId, serialKey],
+      );
+      if (upd.rowCount === 0) {
+        const ex = await c.query(`SELECT 1 FROM serial WHERE game_id=$1 AND serial_key=$2`, [gameId, serialKey]);
+        if (ex.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
+        throw Errors.conflict('That serial is not deleted.', { gameId, serialKey });
+      }
+      const state = await this.readState(c, gameId, serialKey);
+      if (!state) throw SerialErrors.notFound(gameId, serialKey);
+      return state;
+    });
+  }
+
+  /**
+   * Destroy a soft-deleted issuer and its ledger. Irreversible. The ledger high-water mark is
+   * taken inside the transaction so the batched drain cannot delete the idempotency rows of an
+   * issuer re-created mid-drain (which would let it hand out the same number twice).
+   */
+  async purge(gameId: string, serialKey: string): Promise<{ gameId: string; serialKey: string; ledgerRowsDeleted: number }> {
+    const maxLedgerId = await withTx(this.pg, async (c) => {
+      const hw = await c.query(
+        `SELECT COALESCE(max(id), 0) AS max_id FROM serial_ledger WHERE game_id=$1 AND serial_key=$2`,
+        [gameId, serialKey],
+      );
+      const del = await c.query(
+        `DELETE FROM serial WHERE game_id=$1 AND serial_key=$2 AND deleted_at IS NOT NULL RETURNING serial_key`,
+        [gameId, serialKey],
+      );
+      if (del.rowCount === 0) {
+        const ex = await c.query(`SELECT 1 FROM serial WHERE game_id=$1 AND serial_key=$2`, [gameId, serialKey]);
+        if (ex.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
+        throw Errors.conflict('Delete the serial before purging it.', { gameId, serialKey });
+      }
+      return String(hw.rows[0].max_id);
+    });
+    let ledgerRowsDeleted = 0;
+    for (;;) {
+      const r = await this.pg.query(
+        `DELETE FROM serial_ledger WHERE id IN (
+           SELECT id FROM serial_ledger WHERE game_id=$1 AND serial_key=$2 AND id <= $3 ORDER BY id LIMIT 5000
+         )`,
+        [gameId, serialKey, maxLedgerId],
+      );
+      ledgerRowsDeleted += r.rowCount ?? 0;
+      if ((r.rowCount ?? 0) < 5000) break;
+    }
+    return { gameId, serialKey, ledgerRowsDeleted };
+  }
+
   // ---------------------------------------------------------------- list
   async list(
     gameId: string,
     limit: number,
     offset: number,
+    includeDeleted = false,
   ): Promise<{ items: SerialListItem[]; total: number }> {
     const { rows, total } = await paginate(
       this.pg,
-      `SELECT s.serial_key, s.start_num, s.next_num, s.max_num, s.stock_key,
+      `SELECT s.serial_key, s.start_num, s.next_num, s.max_num, s.stock_key, s.deleted_at,
               st.current_stock AS stock_current, COUNT(*) OVER() AS total
        FROM serial s
-       LEFT JOIN stock st ON st.game_id = s.game_id AND st.stock_key = s.stock_key
-       WHERE s.game_id=$1 ORDER BY s.serial_key LIMIT $2 OFFSET $3`,
-      `SELECT COUNT(*) FROM serial WHERE game_id=$1`,
-      [gameId],
+       LEFT JOIN stock st ON st.game_id = s.game_id AND st.stock_key = s.stock_key AND st.deleted_at IS NULL
+       WHERE s.game_id=$1 AND ($2::boolean OR s.deleted_at IS NULL)
+       ORDER BY s.serial_key LIMIT $3 OFFSET $4`,
+      `SELECT COUNT(*) FROM serial WHERE game_id=$1 AND ($2::boolean OR deleted_at IS NULL)`,
+      [gameId, includeDeleted],
       limit,
       offset,
     );
@@ -229,6 +365,7 @@ export class SerialRepository {
         stockKey: (row.stock_key as string | null) ?? null,
         issued: next - start,
         remaining: computeRemaining(max, next, stockCurrent),
+        deletedAt: row.deleted_at ? (row.deleted_at as Date).toISOString() : null,
       };
     });
     return { items, total };

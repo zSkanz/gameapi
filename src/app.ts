@@ -9,6 +9,7 @@ import { authPlugin } from './core/plugins/auth';
 import { rateLimitPlugin, registerRateLimitHook } from './core/plugins/ratelimit';
 import { healthPlugin } from './core/plugins/health';
 import { docsPlugin } from './core/docs/docs.plugin';
+import { panelStaticPlugin } from './core/panel/panel-static.plugin';
 import { GameRegistry } from './core/games/registry';
 import { registerAuthRoutes } from './core/access/auth.routes';
 import { registerUserRoutes } from './core/access/users.routes';
@@ -19,16 +20,32 @@ import { stockModule } from './modules/stock';
 import { serialModule } from './modules/serial';
 import { groupsModule } from './modules/groups';
 import { rapModule } from './modules/rap';
+import { funnelModule } from './modules/funnel';
+import { robloxModule } from './modules/roblox';
+import { configModule } from './modules/config';
+import { panelPlugin } from './modules/panel';
 
 /** Every resource module. Add a new module here (its folder is otherwise self-contained). */
-const MODULES: ResourceModule[] = [stockModule, serialModule, groupsModule, rapModule];
+const MODULES: ResourceModule[] = [
+  stockModule,
+  serialModule,
+  groupsModule,
+  rapModule,
+  funnelModule,
+  robloxModule,
+  configModule,
+];
 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const app = Fastify({
     logger:
       config.env.LOG_LEVEL === 'silent'
         ? false
-        : { level: config.env.LOG_LEVEL, redact: ['req.headers["x-api-key"]', 'req.headers.authorization'] },
+        : {
+            level: config.env.LOG_LEVEL,
+            // The panel's session cookie IS a credential: never let it reach the logs.
+            redact: ['req.headers["x-api-key"]', 'req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+          },
     trustProxy: config.env.TRUST_PROXY,
     bodyLimit: config.env.BODY_LIMIT_BYTES,
     genReqId: () => randomUUID(),
@@ -44,21 +61,6 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   app.decorate('config', config);
   registerErrorHandler(app);
 
-  // JSON bodies: an empty body with Content-Type: application/json is accepted as "no body"
-  // (Roblox HttpService often sends the header on every POST).
-  app.removeContentTypeParser('application/json');
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
-    const text = (body as string).trim();
-    if (text.length === 0) return done(null, undefined);
-    try {
-      done(null, JSON.parse(text));
-    } catch {
-      const err = new Error('Body is not valid JSON.') as Error & { statusCode: number };
-      err.statusCode = 400;
-      done(err, undefined);
-    }
-  });
-
   // Cross-cutting hooks + infra. Order matters for onRequest hooks: auth, then rate limit.
   await httpHooksPlugin(app);
   await postgresPlugin(app);
@@ -67,6 +69,8 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   await rateLimitPlugin(app);
   await authPlugin(app);
   registerRateLimitHook(app);
+  // BEFORE docs: the SPA's asset routes are transport, not API, and must stay out of the catalogue.
+  panelStaticPlugin(app);
   // docs must be registered before every route so its onRoute hook captures them
   await docsPlugin(app);
   await healthPlugin(app);
@@ -75,6 +79,9 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   registerUserRoutes(app);
   registerRoleRoutes(app);
   registerProjectRoutes(app);
+
+  // The admin panel's API (cookie sessions). After docs, whose onRoute hook filters it out.
+  await app.register(panelPlugin, { prefix: '/v1/panel' });
 
   // Mount each module under /v1/games/:gameId/<name>
   for (const mod of MODULES) {

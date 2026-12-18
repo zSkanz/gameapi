@@ -18,6 +18,8 @@ export interface Principal {
   projects: ReadonlyMap<string, ReadonlySet<string>>;
   /** For api keys: the project the key belongs to. */
   homeProjectId?: string;
+  /** For api keys pinned to one game: the only game it may address. */
+  gameId?: string;
   /** For user sessions: when the session stops being valid (ms epoch). */
   expiresAt?: number;
 }
@@ -59,4 +61,29 @@ export function ungrantable(p: Principal, projectId: string | null, perms: reado
 export function visibleProjects(p: Principal): 'all' | string[] {
   if (p.global.has(WILDCARD) || p.global.has('project:read')) return 'all';
   return [...p.projects.keys()];
+}
+
+/**
+ * How the caller is recorded in ledgers and audit columns: `user:<uuid>` for a person,
+ * the key id (gk_...) for an API key, `env:<n>` for a root key.
+ */
+export function actorId(p: Principal): string {
+  return p.kind === 'user' ? `user:${p.id}` : p.id;
+}
+
+/** What the panel shows as the account type. Derived from roles, never stored. */
+export type PanelRole = 'owner' | 'admin' | 'member';
+
+/** A person signed in to the panel with a session cookie. */
+export interface PanelSession {
+  userId: string;
+  username: string;
+  role: PanelRole;
+  mustChangePassword: boolean;
+}
+
+/** owner = global '*'; admin = any other global role; member = project roles only. */
+export function panelRoleOf(p: Principal): PanelRole {
+  if (p.global.has(WILDCARD)) return 'owner';
+  return p.global.size > 0 ? 'admin' : 'member';
 }

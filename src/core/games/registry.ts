@@ -8,6 +8,8 @@ export interface GameInfo {
   status: 'active' | 'disabled';
   projectStatus: 'active' | 'disabled';
   maxKeys: number;
+  /** Soft-deleted from the panel: invisible to game traffic until restored. */
+  deleted: boolean;
 }
 
 /**
@@ -43,7 +45,7 @@ export class GameRegistry {
 
   static async load(db: Queryable, gameId: string): Promise<GameInfo | null> {
     const r = await db.query(
-      `SELECT g.game_id, g.project_id, g.name, g.status, g.max_keys, p.status AS project_status
+      `SELECT g.game_id, g.project_id, g.name, g.status, g.max_keys, g.deleted_at, p.status AS project_status
        FROM game g JOIN project p ON p.project_id = g.project_id
        WHERE g.game_id = $1`,
       [gameId],
@@ -57,6 +59,7 @@ export class GameRegistry {
       status: row.status,
       projectStatus: row.project_status,
       maxKeys: Number(row.max_keys),
+      deleted: row.deleted_at !== null,
     };
   }
 }

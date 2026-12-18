@@ -79,9 +79,11 @@ export class AuthService {
     const parsed = parseApiKey(token);
     if (!parsed) return null;
     const r = await this.pg.query(
-      `SELECT k.key_id, k.name, k.secret_hash, k.permissions, k.project_id
+      `SELECT k.key_id, k.name, k.secret_hash, k.permissions, k.project_id, k.game_id
        FROM api_key k JOIN project p ON p.project_id = k.project_id
-       WHERE k.key_id = $1 AND k.revoked_at IS NULL`,
+       LEFT JOIN game g ON g.game_id = k.game_id
+       WHERE k.key_id = $1 AND k.revoked_at IS NULL
+         AND (k.game_id IS NULL OR g.deleted_at IS NULL)`,
       [parsed.keyId],
     );
     const row = r.rows[0];
@@ -94,6 +96,7 @@ export class AuthService {
       global: new Set(),
       projects: new Map([[row.project_id as string, new Set(row.permissions as string[])]]),
       homeProjectId: row.project_id as string,
+      ...(row.game_id ? { gameId: row.game_id as string } : {}),
     };
   }
 
@@ -109,6 +112,23 @@ export class AuthService {
     const principal = await this.loadUserPrincipal(row.user_id as string, row.email as string);
     principal.expiresAt = (row.expires_at as Date).getTime();
     this.touch('session', sha256hex(token));
+    return principal;
+  }
+
+  /**
+   * Principal for a panel cookie session. The session itself lives in Redis; this adds the
+   * roles, cached like every other credential (keyed by user id) so a busy panel costs no
+   * query per request. Disabled accounts resolve to null.
+   */
+  async resolveUser(userId: string): Promise<Principal | null> {
+    const cacheKey = `user:${userId}`;
+    const now = Date.now();
+    const hit = this.cache.get(cacheKey);
+    if (hit && hit.expires > now) return hit.principal;
+    const r = await this.pg.query(`SELECT email FROM app_user WHERE user_id = $1 AND status = 'active'`, [userId]);
+    const principal = r.rows[0] ? await this.loadUserPrincipal(userId, r.rows[0].email as string) : null;
+    if (this.cache.size >= MAX_CACHE_ENTRIES) this.cache.clear();
+    this.cache.set(cacheKey, { principal, expires: now + this.ttlMs });
     return principal;
   }
 

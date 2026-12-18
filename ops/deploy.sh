@@ -22,5 +22,19 @@ docker rollout -f docker-compose.yml api
 # refresh the long-running services
 $COMPOSE up -d --no-deps caddy redis postgres pg-backup
 
+# `up -d` does not pick up an edited Caddyfile (a read-only bind mount Caddy does not watch).
+# Validate first so a typo fails the deploy loudly, then reload (retrying while Caddy restarts).
+$COMPOSE exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+reloaded=0
+for attempt in 1 2 3; do
+  if $COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
+    reloaded=1
+    break
+  fi
+  echo "deploy: caddy reload attempt ${attempt} failed; retrying in 2s"
+  sleep 2
+done
+[ "$reloaded" = 1 ] || { echo "deploy: caddy reload FAILED"; exit 1; }
+
 docker image prune -f
 echo "deploy: ${TAG} live"

@@ -43,7 +43,7 @@ export interface GameGuardOptions {
  * disabled games/projects, and checks `perm` in the game's project. `perm` may depend on the
  * request (preHandlers run after the body is parsed).
  */
-export function requireGame(perm: string | ((req: FastifyRequest) => string), opts: GameGuardOptions = {}): PreHandler {
+export function requireGame(perm: string | null | ((req: FastifyRequest) => string), opts: GameGuardOptions = {}): PreHandler {
   return async (req) => {
     const needed = typeof perm === 'function' ? perm(req) : perm;
     const p = req.principal;
@@ -57,8 +57,11 @@ export function requireGame(perm: string | ((req: FastifyRequest) => string), op
     if (!game && app.config.env.AUTO_PROVISION_GAMES && opts.autoProvision?.(req)) {
       game = await autoProvision(req, gameId);
     }
-    if (!game || !canSeeProject(p, game.projectId)) throw Errors.gameNotFound(gameId);
-    if (!can(p, needed, game.projectId)) throw Errors.forbidden();
+    if (!game || game.deleted || !canSeeProject(p, game.projectId)) throw Errors.gameNotFound(gameId);
+    // A key pinned to one game cannot address the other games of its project.
+    if (p.gameId !== undefined && p.gameId !== gameId) throw Errors.gameNotFound(gameId);
+    // null = any access to the project is enough (public-data proxies such as /roblox).
+    if (needed !== null && !can(p, needed, game.projectId)) throw Errors.forbidden();
     if (game.projectStatus !== 'active') throw Errors.projectDisabled(game.projectId);
     if (game.status !== 'active') throw Errors.gameDisabled(gameId);
     req.game = game;
@@ -73,6 +76,7 @@ export function requireGame(perm: string | ((req: FastifyRequest) => string), op
 async function autoProvision(req: FastifyRequest, gameId: string): Promise<GameInfo | null> {
   const p = req.principal!;
   const app = req.server;
+  if (p.gameId !== undefined) return null; // a pinned key never creates games
   const projectId = p.kind === 'api_key' ? p.homeProjectId : p.kind === 'root' ? gameId : undefined;
   if (!projectId || !can(p, 'games:manage', projectId)) return null;
 

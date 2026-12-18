@@ -1,7 +1,7 @@
 {
   "name": "gameapi",
   "version": "1.0.0",
-  "description": "Generic, high-concurrency HTTP resource API for Roblox games. First module: limited stock.",
+  "description": "High-concurrency HTTP resource API for Roblox games, with projects, roles and an admin panel.",
   "license": "UNLICENSED",
   "private": true,
   "engines": {
@@ -9,12 +9,14 @@
   },
   "main": "dist/server.js",
   "scripts": {
-    "build": "node scripts/clean.mjs && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.json && node scripts/copy-assets.mjs && npm run build:panel",
+    "build:panel": "vite build --config src/panel-ui/vite.config.ts",
+    "dev:panel": "vite --config src/panel-ui/vite.config.ts",
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "migrate": "node dist/migrate.js",
     "migrate:dev": "tsx src/migrate.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p src/panel-ui/tsconfig.json --noEmit",
     "test": "vitest run",
     "create-admin": "tsx src/cli/create-admin.ts",
     "create-admin:prod": "node dist/cli/create-admin.js",
@@ -30,11 +32,20 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
     "@types/node": "^22.10.5",
     "@types/pg": "^8.23.1",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^5.2.0",
     "autocannon": "^9.0.0",
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.18.8",
     "tsx": "^4.23.16",
     "typescript": "^5.7.3",
+    "vite": "^7.3.8",
     "vitest": "^5.1.2"
   }
 }

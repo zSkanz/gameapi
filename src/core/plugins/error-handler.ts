@@ -8,6 +8,38 @@ const DATASTORE_DOWN = new Set([
   '57P01', '57P03', '53300', '08006', '08001', '08003', '08004',
 ]);
 
+/**
+ * Connection failures that arrive with NO `.code` (pg-pool connect timeouts, ioredis offline
+ * queue): the message is the only signal. Matched narrowly, only to turn a 500 into a
+ * retriable 503 — anything unrecognised still surfaces as a loud 500.
+ */
+const OUTAGE_MESSAGES = [
+  'Connection terminated',
+  'timeout exceeded when trying to connect',
+  'Client has encountered a connection error',
+  "Stream isn't writeable",
+  'Connection is closed.',
+];
+
+function looksLikeOutage(err: unknown, code: string | undefined): boolean {
+  if (code) return DATASTORE_DOWN.has(code);
+  const message = (err as Error)?.message;
+  return typeof message === 'string' && OUTAGE_MESSAGES.some((m) => message.includes(m));
+}
+
+/** Postgres outcomes that are an answer for the caller, not a crash. Messages stay generic. */
+const PG_OUTCOMES: Record<string, { code: string; status: number; message: string; retryAfter?: number }> = {
+  '23505': { code: 'CONFLICT', status: 409, message: 'The resource already exists.' },
+  '23503': { code: 'CONFLICT', status: 409, message: 'A referenced resource does not exist.' },
+  '23514': { code: 'VALIDATION_ERROR', status: 400, message: 'A value is outside its allowed range.' },
+  '22P02': { code: 'VALIDATION_ERROR', status: 400, message: 'A value has the wrong type.' },
+  '22003': { code: 'VALIDATION_ERROR', status: 400, message: 'A number is outside its allowed range.' },
+  '22P05': { code: 'VALIDATION_ERROR', status: 400, message: 'A value contains a character that cannot be stored.' },
+  '22021': { code: 'VALIDATION_ERROR', status: 400, message: 'A value contains a character that cannot be stored.' },
+  '57014': { code: 'SERVICE_UNAVAILABLE', status: 503, message: 'The query took too long. Try again.', retryAfter: 1 },
+  '55P03': { code: 'SERVICE_UNAVAILABLE', status: 503, message: 'Someone else is changing this right now. Try again.', retryAfter: 1 },
+};
+
 /** Router-level failures (bad URL, too-long params) also leave in the standard envelope. */
 export function frameworkErrors(err: FastifyError, req: FastifyRequest, reply: FastifyReply): void {
   reply.code(400).send(fail({ code: 'VALIDATION_ERROR', message: err.message }, req.id));
@@ -51,17 +83,16 @@ export function registerErrorHandler(app: FastifyInstance): void {
     }
 
     const code = (err as { code?: string }).code;
-    // Constraint races that slipped past explicit checks (e.g. two creates at once).
-    if (code === '23505') {
-      reply.code(409).send(fail({ code: 'CONFLICT', message: 'The resource already exists.' }, requestId));
-      return;
-    }
-    if (code === '23503') {
-      reply.code(409).send(fail({ code: 'CONFLICT', message: 'A referenced resource does not exist.' }, requestId));
+    const pg = code ? PG_OUTCOMES[code] : undefined;
+    if (pg) {
+      if (pg.retryAfter) reply.header('Retry-After', String(pg.retryAfter));
+      if (pg.status >= 500) req.log.error({ err }, 'postgres outcome');
+      else req.log.warn({ err }, 'postgres outcome');
+      reply.code(pg.status).send(fail({ code: pg.code, message: pg.message }, requestId));
       return;
     }
     // A raw datastore connection/timeout error (e.g. Postgres down) is retriable, not a bug.
-    if (code && DATASTORE_DOWN.has(code)) {
+    if (looksLikeOutage(err, code)) {
       req.log.error({ err }, 'datastore unavailable');
       reply.header('Retry-After', '1');
       reply
