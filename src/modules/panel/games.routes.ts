@@ -23,6 +23,13 @@ function capabilities(p: Principal, projectId: string) {
     funnelWrite: can(p, 'funnel:write', projectId),
     config: can(p, 'config:read', projectId),
     configWrite: can(p, 'config:write', projectId),
+    groups: can(p, 'groups:read', projectId),
+    groupsWrite: can(p, 'groups:write', projectId),
+    rap: can(p, 'rap:read', projectId),
+    rapWrite: can(p, 'rap:write', projectId),
+    projectUpdate: can(p, 'project:update', projectId),
+    roles: can(p, 'roles:manage', projectId),
+    audit: can(p, 'audit:read', projectId),
   };
 }
 
@@ -64,15 +71,16 @@ export function registerPanelGamesRoutes(app: FastifyInstance): void {
   const principal = (req: FastifyRequest) => req.principal!;
 
   app.get('/games', { config: session, preHandler: [panelGlobal(null)] }, async (req) => {
-    const { q, includeDeleted, limit, offset } = GameListQuery.parse(req.query);
+    const { q, includeDeleted, projectId, limit, offset } = GameListQuery.parse(req.query);
     const visible = visibleProjects(principal(req));
     const r = await app.pg.query(
       `${SELECT.replace('SELECT g.game_id', 'SELECT COUNT(*) OVER() AS total, g.game_id')}
        WHERE ($1::text IS NULL OR g.game_id ILIKE '%' || $1 || '%' OR g.name ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%')
          AND ($4::boolean OR g.deleted_at IS NULL)
          AND ($5::text[] IS NULL OR g.project_id = ANY($5::text[]))
+         AND ($6::text IS NULL OR g.project_id = $6)
        ORDER BY p.name, g.game_id LIMIT $2 OFFSET $3`,
-      [q ?? null, limit, offset, includeDeleted, visible === 'all' ? null : visible],
+      [q ?? null, limit, offset, includeDeleted, visible === 'all' ? null : visible, projectId ?? null],
     );
     const total = r.rowCount && r.rowCount > 0 ? Number(r.rows[0].total) : 0;
     return ok({ total, limit, offset, items: r.rows.map((row) => mapGame(row, principal(req))) }, req.id);
@@ -172,7 +180,11 @@ export function registerPanelGamesRoutes(app: FastifyInstance): void {
     const p = principal(req);
     const visible = visibleProjects(p);
     const r = await app.pg.query(
-      `SELECT project_id, name, status FROM project WHERE ($1::text[] IS NULL OR project_id = ANY($1::text[])) ORDER BY name`,
+      `SELECT p.project_id, p.name, p.status, p.created_at,
+         (SELECT COUNT(*) FROM game g WHERE g.project_id = p.project_id AND g.deleted_at IS NULL) AS games,
+         (SELECT COUNT(*) FROM project_member m WHERE m.project_id = p.project_id) AS members,
+         (SELECT COUNT(*) FROM api_key k WHERE k.project_id = p.project_id AND k.revoked_at IS NULL) AS api_keys
+       FROM project p WHERE ($1::text[] IS NULL OR p.project_id = ANY($1::text[])) ORDER BY p.name`,
       [visible === 'all' ? null : visible],
     );
     return ok(
@@ -182,6 +194,8 @@ export function registerPanelGamesRoutes(app: FastifyInstance): void {
           projectId: row.project_id as string,
           name: row.name as string,
           status: row.status as string,
+          createdAt: (row.created_at as Date).toISOString(),
+          counts: { games: Number(row.games), members: Number(row.members), apiKeys: Number(row.api_keys) },
           canCreateGames: can(p, 'games:manage', row.project_id as string),
           can: capabilities(p, row.project_id as string),
         })),

@@ -122,6 +122,10 @@ Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.
 
 ## Roblox client
 
+Download it from the API reference: `/docs` has a **Roblox package** card with the model
+(`/docs/client/GameApiClient.rbxmx`, drag it into Studio's Explorer) and the source
+(`/docs/client/GameApiClient.lua`). Both are served from the running build.
+
 [clients/roblox/GameApiClient.lua](clients/roblox/GameApiClient.lua) is a strict-mode Luau
 ModuleScript (`const`, exported types, string interpolation). It reads the key from the
 Secrets Store (`HttpService:GetSecret`), generates each Idempotency-Key once per action,
@@ -154,8 +158,15 @@ The panel uses the same access model as the API, so there is one set of rules:
 | **admin** | Holds a global role (`global:operator` by default): runs every game's data, not keys or accounts |
 | **member** | No global role: sees only the projects they were added to, with their role there |
 
+Sections: **Overview** (totals, games, projects, recent activity), **Projects** (games,
+people and their roles, custom roles with a permission picker, project-wide API keys,
+activity, settings), **Games**, **Accounts** (with each person's projects and global roles),
+**Audit log**, **Roblox lookup** and a link to the API reference. The administration screens
+call the same routes as the API (`/v1/panel/admin/*` is `/v1/*` behind the panel cookie), so
+the same permission checks apply.
+
 Inside a game, each tab and button follows the person's role in the game's project (stock,
-serials, funnels, configs, API keys, Discord log, Roblox link). Keys minted in the panel are
+serials, API keys, groups, RAP, funnels, configs, Discord log, Roblox link). Keys minted in the panel are
 pinned to that one game. Stock keys, serials, funnels and games are soft-deleted first and
 can be restored; purging (irreversible) needs full control of the project.
 

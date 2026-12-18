@@ -196,6 +196,55 @@ describe.skipIf(!DB_URL)('admin panel', () => {
     expect((await panel('GET', '/games', { cookie: opsCookie })).status).toBe(401);
   });
 
+  it('exposes projects, members, roles, groups and RAP to the panel with the same rules', async () => {
+    const projects = await panel('GET', '/admin/projects', { cookie: ownerCookie });
+    expect(projects.status, JSON.stringify(projects.body)).toBe(200);
+    expect(projects.body.data.items.map((p: { projectId: string }) => p.projectId)).toContain('g1');
+    const members = await panel('GET', '/admin/projects/g1/members', { cookie: ownerCookie });
+    expect(members.status).toBe(200);
+    expect(members.body.data.items.some((m: { email: string }) => m.email === 'mem@studio.com')).toBe(true);
+    expect((await panel('GET', '/admin/projects/g1/roles', { cookie: ownerCookie })).status).toBe(200);
+    expect((await panel('GET', '/admin/permissions', { cookie: ownerCookie })).status).toBe(200);
+    // The panel's project list carries counts and what the person may do in each project.
+    const mine = await panel('GET', '/projects', { cookie: memberCookie });
+    const g1 = mine.body.data.items.find((p: { projectId: string }) => p.projectId === 'g1');
+    expect(g1.counts.members).toBeGreaterThan(0);
+    expect(g1.can.groups).toBe(true);
+    expect(g1.can.membersManage).toBe(false);
+    expect(g1.can.roles).toBe(false);
+    const filtered = await panel('GET', '/games?projectId=g1', { cookie: ownerCookie });
+    expect(filtered.body.data.items.every((g: { projectId: string }) => g.projectId === 'g1')).toBe(true);
+    // The viewer member sees the project but cannot change its members.
+    const denied = await panel('POST', '/admin/projects/g1/members', {
+      cookie: memberCookie,
+      body: { email: 'owner@studio.com', roleId: 'project:viewer' },
+    });
+    expect(denied.status).toBe(403);
+    // A bearer token cannot reach the panel copy of the API routes.
+    expect((await call(app, 'GET', '/v1/panel/admin/projects', { token: ROOT_KEY })).status).toBe(401);
+
+    const group = await panel('POST', '/games/g2/groups', {
+      cookie: ownerCookie,
+      idem: idem(),
+      body: { kind: 'guild', name: 'Night Raiders', leaderId: '42' },
+    });
+    expect(group.status, JSON.stringify(group.body)).toBe(200);
+    const groups = await panel('GET', '/games/g2/groups', { cookie: memberCookie });
+    expect(groups.status).toBe(200);
+    expect(groups.body.data.total).toBe(1);
+    const memberWrite = await panel('POST', '/games/g2/groups', {
+      cookie: memberCookie,
+      idem: idem(),
+      body: { kind: 'clan', name: 'Nope', leaderId: '43' },
+    });
+    expect(memberWrite.status).toBe(403);
+
+    const sale = await panel('POST', '/games/g2/rap/dragon-sword/sales', { cookie: ownerCookie, idem: idem(), body: { price: 100 } });
+    expect(sale.status, JSON.stringify(sale.body)).toBe(200);
+    const rap = await panel('GET', '/games/g2/rap', { cookie: memberCookie });
+    expect(rap.body.data.items[0].itemKey).toBe('dragon-sword');
+  });
+
   it('keeps the panel out of the public docs', async () => {
     const r = await app.inject({ method: 'GET', url: '/docs/catalog.json' });
     if (r.statusCode === 200) expect(r.body).not.toContain('/v1/panel');

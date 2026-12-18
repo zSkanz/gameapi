@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FormEvent,
   type ReactNode,
 } from 'react';
 import {
@@ -517,4 +518,155 @@ export function TimeCell({ iso }: { iso: string | null | undefined }) {
 
 export function num(n: number | null | undefined): string {
   return n === null || n === undefined ? '—' : n.toLocaleString();
+}
+
+// ---- shared form chrome ----
+/** A form in a dialog: error line on top, Cancel + submit in the footer. */
+export function FormDialog({
+  title,
+  submitLabel,
+  busy,
+  error,
+  disabled,
+  onSubmit,
+  onClose,
+  danger,
+  wide,
+  children,
+}: {
+  title: string;
+  submitLabel: string;
+  busy: boolean;
+  error: unknown;
+  disabled?: boolean;
+  onSubmit: (e: FormEvent) => void;
+  onClose: () => void;
+  danger?: boolean;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  const formId = useId();
+  return (
+    <Modal
+      title={title}
+      wide={wide}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`} type="submit" form={formId} disabled={busy || disabled}>
+            {busy ? <Spinner size={14} /> : null}
+            {submitLabel}
+          </button>
+        </>
+      }
+    >
+      <form className="dialog-body" id={formId} onSubmit={onSubmit}>
+        {error ? <Alert>{errorMessage(error)}</Alert> : null}
+        {children}
+      </form>
+    </Modal>
+  );
+}
+
+/** Runs a submit with busy/error state, so each dialog is only its fields. */
+export function useSubmit(fn: () => Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, submit };
+}
+
+export function IconBtn({
+  title,
+  onClick,
+  danger,
+  disabled,
+  children,
+}: {
+  title: string;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={`btn btn-sm btn-icon btn-ghost${danger ? ' btn-ghost-danger' : ''}`}
+      title={title}
+      aria-label={title}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Page title block: optional eyebrow (breadcrumb), title, subtitle and actions on the right. */
+export function PageHeader({
+  eyebrow,
+  title,
+  sub,
+  actions,
+}: {
+  eyebrow?: ReactNode;
+  title: ReactNode;
+  sub?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="page-head">
+      <div style={{ minWidth: 0 }}>
+        {eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
+        <h1 className="page-title">{title}</h1>
+        {sub ? <div className="page-sub">{sub}</div> : null}
+      </div>
+      {actions ? <div className="row row-wrap">{actions}</div> : null}
+    </div>
+  );
+}
+
+export function StatCard({
+  label,
+  value,
+  icon,
+  hint,
+  tone = 'accent',
+}: {
+  label: string;
+  value: ReactNode;
+  icon?: ReactNode;
+  hint?: ReactNode;
+  tone?: 'accent' | 'ok' | 'warn' | 'violet' | 'muted';
+}) {
+  return (
+    <div className="stat">
+      <div className="stat-top">
+        <div className="stat-label">{label}</div>
+        {icon ? <span className={`stat-icon stat-icon-${tone}`}>{icon}</span> : null}
+      </div>
+      <div className="stat-value">{value}</div>
+      {hint ? <div className="stat-hint">{hint}</div> : null}
+    </div>
+  );
+}
+
+/** A permission or scope string as a compact chip. */
+export function PermChip({ p }: { p: string }) {
+  return <span className={`chip${p === '*' ? ' chip-accent' : ''}`}>{p === '*' ? 'everything' : p}</span>;
 }

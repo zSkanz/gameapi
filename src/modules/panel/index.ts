@@ -17,6 +17,22 @@ import { registerPanelConfigRoutes } from './config.routes';
 import { ConfigRepository } from '../config/config.repository';
 import { registerPanelWebhookRoutes, registerWebhookNotifier } from './webhook.routes';
 import { PanelRepository } from './panel.repository';
+import { registerProjectRoutes } from '../../core/access/projects.routes';
+import { registerRoleRoutes } from '../../core/access/roles.routes';
+import { registerUserRoutes } from '../../core/access/users.routes';
+import { groupsModule } from '../groups';
+import { rapModule } from '../rap';
+import type { RouteOptions } from 'fastify';
+
+/**
+ * Turns an API route into a panel route: cookie session instead of a bearer token, and out of
+ * the public docs. The handlers, guards and audit trail are the API's own, so the panel can
+ * never drift from what the API allows.
+ */
+const sessionOnly = (opts: RouteOptions): void => {
+  const { docs: _docs, ...rest } = (opts.config ?? {}) as Record<string, unknown>;
+  opts.config = { ...rest, session: true } as RouteOptions['config'];
+};
 
 /**
  * The admin panel's API, mounted at /v1/panel.
@@ -52,4 +68,24 @@ export async function panelPlugin(scope: FastifyInstance): Promise<void> {
   registerPanelRobloxRoutes(scope);
   registerPanelFunnelRoutes(scope, funnelRepo);
   registerPanelConfigRoutes(scope, new ConfigRepository(pg));
+
+  // Projects, members, roles, project API keys, audit log and global roles: the API's access
+  // routes, mounted at /v1/panel/admin/*.
+  await scope.register(async (admin) => {
+    admin.addHook('onRoute', sessionOnly);
+    registerProjectRoutes(admin, '/admin');
+    registerRoleRoutes(admin, '/admin');
+    registerUserRoutes(admin, '/admin');
+  });
+
+  // Groups and RAP: the game-facing modules, mounted at /v1/panel/games/:gameId/{groups,rap}.
+  for (const mod of [groupsModule, rapModule]) {
+    await scope.register(
+      async (m) => {
+        m.addHook('onRoute', sessionOnly);
+        await mod.register(m);
+      },
+      { prefix: `/games/:gameId/${mod.name}` },
+    );
+  }
 }

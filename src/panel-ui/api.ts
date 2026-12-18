@@ -21,6 +21,9 @@ export interface Session {
   /** Only on /auth/me. */
   canManageUsers?: boolean;
   canCreateProjects?: boolean;
+  canReadUsers?: boolean;
+  canReadAudit?: boolean;
+  canManageGlobalRoles?: boolean;
 }
 
 /** What the signed-in person may do in a game's project. Computed by the server. */
@@ -39,12 +42,23 @@ export interface GameCapabilities {
   funnelWrite: boolean;
   config: boolean;
   configWrite: boolean;
+  groups: boolean;
+  groupsWrite: boolean;
+  rap: boolean;
+  rapWrite: boolean;
+  projectUpdate: boolean;
+  roles: boolean;
+  audit: boolean;
 }
 
 export interface Project {
   projectId: string;
   name: string;
+  status: string;
+  createdAt: string;
+  counts: { games: number; members: number; apiKeys: number };
   canCreateGames: boolean;
+  can: GameCapabilities;
 }
 
 export interface Meta {
@@ -209,14 +223,14 @@ export const api = {
     request<{ password: string }>('POST', `/users/${encodeURIComponent(userId)}/password`),
 
   // ---- games ----
-  listGames: (query: ListQuery & { includeDeleted?: boolean }, signal?: AbortSignal) =>
+  listGames: (query: ListQuery & { includeDeleted?: boolean; projectId?: string }, signal?: AbortSignal) =>
     request<Paged<Game>>('GET', '/games', { query, ...(signal ? { signal } : {}) }),
   getGame: (gameId: string, signal?: AbortSignal) =>
     request<Game>('GET', game(gameId), { ...(signal ? { signal } : {}) }),
   createGame: (body: { gameId: string; name: string; maxKeys: number; projectId?: string }) =>
     request<Game>('POST', '/games', { body }),
   listProjects: (signal?: AbortSignal) =>
-    request<{ items: Project[] }>('GET', '/projects', { ...(signal ? { signal } : {}) }),
+    request<{ items: Project[]; canCreateProject: boolean }>('GET', '/projects', { ...(signal ? { signal } : {}) }),
   deleteGame: (gameId: string) =>
     request<{ gameId: string; deletedAt: string; keysDisabled: number; effectiveWithinSeconds: number }>(
       'DELETE',
@@ -356,7 +370,90 @@ export const api = {
     request<{ eventsDeleted: number; runsDeleted: number }>('POST', `${funnel_(gameId, funnelName)}/purge`, {
       body: { confirm },
     }),
+
+  // ---- administration: projects, members, roles, project keys, audit, global roles ----
+  createProject: (body: { projectId: string; name: string }) => request<ProjectInfo>('POST', '/admin/projects', { body }),
+  getProject: (projectId: string, signal?: AbortSignal) =>
+    request<ProjectInfo & { counts: Project['counts'] }>('GET', proj(projectId), sig(signal)),
+  updateProject: (projectId: string, body: { name?: string; status?: 'active' | 'disabled' }) =>
+    request<ProjectInfo>('PATCH', proj(projectId), { body }),
+  listMembers: (projectId: string, query: { limit: number; offset: number }, signal?: AbortSignal) =>
+    request<Paged<Member>>('GET', `${proj(projectId)}/members`, { query, ...sig(signal) }),
+  addMember: (projectId: string, body: { email: string; roleId: string }) =>
+    request<unknown>('POST', `${proj(projectId)}/members`, { body }),
+  setMemberRole: (projectId: string, userId: string, roleId: string) =>
+    request<unknown>('PATCH', `${proj(projectId)}/members/${encodeURIComponent(userId)}`, { body: { roleId } }),
+  removeMember: (projectId: string, userId: string) =>
+    request<unknown>('DELETE', `${proj(projectId)}/members/${encodeURIComponent(userId)}`),
+  listProjectRoles: (projectId: string, signal?: AbortSignal) =>
+    request<{ items: AccessRole[] }>('GET', `${proj(projectId)}/roles`, sig(signal)),
+  createProjectRole: (projectId: string, body: { name: string; description?: string; permissions: string[] }) =>
+    request<AccessRole>('POST', `${proj(projectId)}/roles`, { body }),
+  updateProjectRole: (projectId: string, roleId: string, body: { name?: string; description?: string; permissions?: string[] }) =>
+    request<AccessRole>('PATCH', `${proj(projectId)}/roles/${encodeURIComponent(roleId)}`, { body }),
+  deleteProjectRole: (projectId: string, roleId: string) =>
+    request<unknown>('DELETE', `${proj(projectId)}/roles/${encodeURIComponent(roleId)}`),
+  permissions: (signal?: AbortSignal) => request<PermissionCatalog>('GET', '/admin/permissions', sig(signal)),
+  listProjectKeys: (projectId: string, signal?: AbortSignal) =>
+    request<{ items: ProjectKey[] }>('GET', `${proj(projectId)}/api-keys`, sig(signal)),
+  createProjectKey: (projectId: string, body: { name: string; permissions: string[] }) =>
+    request<ProjectKey & { key: string }>('POST', `${proj(projectId)}/api-keys`, { body }),
+  revokeProjectKey: (projectId: string, keyId: string) =>
+    request<ProjectKey>('DELETE', `${proj(projectId)}/api-keys/${encodeURIComponent(keyId)}`),
+  projectAudit: (projectId: string, query: { limit: number; offset: number; action?: string }, signal?: AbortSignal) =>
+    request<Paged<AuditEntry>>('GET', `${proj(projectId)}/audit`, { query, ...sig(signal) }),
+  globalAudit: (query: { limit: number; offset: number; action?: string }, signal?: AbortSignal) =>
+    request<Paged<AuditEntry>>('GET', '/admin/audit', { query, ...sig(signal) }),
+  listGlobalRoles: (signal?: AbortSignal) => request<{ items: AccessRole[] }>('GET', '/admin/roles', sig(signal)),
+  getUserAccess: (userId: string, signal?: AbortSignal) =>
+    request<UserAccess>('GET', `/admin/users/${encodeURIComponent(userId)}`, sig(signal)),
+  setGlobalRoles: (userId: string, roleIds: string[]) =>
+    request<unknown>('PUT', `/admin/users/${encodeURIComponent(userId)}/global-roles`, { body: { roleIds } }),
+
+  // ---- groups (guilds, clans) ----
+  listGroups: (gameId: string, query: { kind?: string; search?: string; limit: number; offset: number }, signal?: AbortSignal) =>
+    request<Paged<Group>>('GET', `${game(gameId)}/groups`, { query, ...sig(signal) }),
+  getGroup: (gameId: string, groupId: string, signal?: AbortSignal) =>
+    request<GroupDetail>('GET', grp(gameId, groupId), sig(signal)),
+  createGroup: (gameId: string, body: { kind: string; name: string; tag?: string | null; leaderId: string; maxMembers?: number | null }, idempotencyKey: string) =>
+    request<GroupDetail>('POST', `${game(gameId)}/groups`, { body, idempotencyKey }),
+  updateGroup: (gameId: string, groupId: string, body: { name?: string; tag?: string | null; maxMembers?: number | null }) =>
+    request<unknown>('PATCH', grp(gameId, groupId), { body }),
+  disbandGroup: (gameId: string, groupId: string) => request<unknown>('DELETE', grp(gameId, groupId)),
+  listGroupMembers: (gameId: string, groupId: string, query: { limit: number; offset: number }, signal?: AbortSignal) =>
+    request<Paged<GroupMember>>('GET', `${grp(gameId, groupId)}/members`, { query, ...sig(signal) }),
+  addGroupMember: (gameId: string, groupId: string, body: { playerId: string; roleId?: string }) =>
+    request<unknown>('POST', `${grp(gameId, groupId)}/members`, { body }),
+  removeGroupMember: (gameId: string, groupId: string, playerId: string) =>
+    request<unknown>('DELETE', `${grp(gameId, groupId)}/members/${encodeURIComponent(playerId)}`),
+  setGroupMemberRole: (gameId: string, groupId: string, playerId: string, roleId: string) =>
+    request<unknown>('POST', `${grp(gameId, groupId)}/members/${encodeURIComponent(playerId)}/role`, { body: { roleId } }),
+  transferGroupLeader: (gameId: string, groupId: string, playerId: string) =>
+    request<unknown>('POST', `${grp(gameId, groupId)}/leader`, { body: { playerId } }),
+  groupInventory: (gameId: string, groupId: string, query: { limit: number; offset: number }, signal?: AbortSignal) =>
+    request<{ items: { itemKey: string; quantity: number }[]; total: number }>('GET', `${grp(gameId, groupId)}/inventory`, { query, ...sig(signal) }),
+  adjustGroupBalance: (gameId: string, groupId: string, currency: string, delta: number, idempotencyKey: string) =>
+    request<unknown>('POST', `${grp(gameId, groupId)}/balances/${encodeURIComponent(currency)}/adjust`, { body: { delta }, idempotencyKey }),
+  adjustGroupItem: (gameId: string, groupId: string, itemKey: string, delta: number, idempotencyKey: string) =>
+    request<unknown>('POST', `${grp(gameId, groupId)}/inventory/${encodeURIComponent(itemKey)}/adjust`, { body: { delta }, idempotencyKey }),
+
+  // ---- RAP (recent average price) ----
+  listRap: (gameId: string, query: { sort: 'rap' | 'volume' | 'recent'; limit: number; offset: number }, signal?: AbortSignal) =>
+    request<Paged<RapItem>>('GET', `${game(gameId)}/rap`, { query, ...sig(signal) }),
+  rapHistory: (gameId: string, itemKey: string, days: number, signal?: AbortSignal) =>
+    request<RapDay[]>('GET', `${rap_(gameId, itemKey)}/history`, { query: { days }, ...sig(signal) }),
+  rapSales: (gameId: string, itemKey: string, limit: number, signal?: AbortSignal) =>
+    request<RapSale[]>('GET', `${rap_(gameId, itemKey)}/sales`, { query: { limit }, ...sig(signal) }),
+  recordRapSale: (gameId: string, itemKey: string, body: { price: number; quantity: number }, idempotencyKey: string) =>
+    request<unknown>('POST', `${rap_(gameId, itemKey)}/sales`, { body, idempotencyKey }),
+  setRap: (gameId: string, itemKey: string, rap: number) =>
+    request<RapItem>('POST', `${rap_(gameId, itemKey)}/set`, { body: { rap } }),
 };
+
+const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
+const proj = (projectId: string) => `/admin/projects/${encodeURIComponent(projectId)}`;
+const grp = (gameId: string, groupId: string) => `/games/${encodeURIComponent(gameId)}/groups/${encodeURIComponent(groupId)}`;
+const rap_ = (gameId: string, itemKey: string) => `/games/${encodeURIComponent(gameId)}/rap/${encodeURIComponent(itemKey)}`;
 
 // gameId/stockKey charsets permit ':' and '.', which are legal in a path segment but must not
 // be able to smuggle a '/' or a '?'.
@@ -739,4 +836,138 @@ export interface FunnelReport {
   /** Optional: the report is about a range, not about row state, so the server may omit it.
    *  Undefined is read as "not deleted" and only decides which owner actions are offered. */
   deletedAt?: string | null;
+}
+
+// ---- administration ----
+export interface ProjectInfo {
+  projectId: string;
+  name: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Member {
+  userId: string;
+  email: string;
+  name: string | null;
+  status: string;
+  roleId: string;
+  roleName: string;
+  joinedAt: string;
+}
+
+export interface AccessRole {
+  roleId: string;
+  scope: 'project' | 'global';
+  projectId: string | null;
+  name: string;
+  description: string | null;
+  permissions: string[];
+  isSystem: boolean;
+}
+
+export interface PermissionCatalog {
+  project: { permission: string; description: string }[];
+  globalOnly: { permission: string; description: string }[];
+  wildcard: string;
+}
+
+export interface ProjectKey {
+  keyId: string;
+  projectId: string;
+  name: string;
+  permissions: string[];
+  createdBy: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: { kind: string; id: string; label: string | null };
+  action: string;
+  projectId: string | null;
+  target: { type: string; id: string | null } | null;
+  details: Record<string, unknown> | null;
+  requestId: string | null;
+}
+
+export interface UserAccess {
+  userId: string;
+  email: string;
+  name: string | null;
+  status: string;
+  globalRoles: AccessRole[];
+  memberships: { projectId: string; projectName: string; roleId: string; roleName: string }[];
+}
+
+// ---- groups ----
+export interface Group {
+  groupId: string;
+  kind: string;
+  name: string;
+  tag: string | null;
+  leaderId: string;
+  defaultRoleId: string;
+  maxMembers: number | null;
+  memberCount: number;
+  data: Record<string, unknown>;
+  dataVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GroupRole {
+  roleId: string;
+  name: string;
+  rank: number;
+  permissions: string[];
+}
+
+export interface GroupDetail extends Group {
+  roles: GroupRole[];
+  balances: Record<string, number>;
+}
+
+export interface GroupMember {
+  playerId: string;
+  roleId: string;
+  roleName: string;
+  rank: number;
+  isLeader: boolean;
+  joinedAt: string;
+}
+
+// ---- RAP ----
+export interface RapItem {
+  itemKey: string;
+  rap: number | null;
+  rapExact: number | null;
+  salesCount: number;
+  volume: number;
+  lastPrice: number | null;
+  lastSaleAt: string | null;
+}
+
+export interface RapDay {
+  day: string;
+  sales: number;
+  volume: number;
+  averagePrice: number;
+  minPrice: number;
+  maxPrice: number;
+  rap: number | null;
+}
+
+export interface RapSale {
+  price: number;
+  quantity: number;
+  sellerId: string | null;
+  buyerId: string | null;
+  rapBefore: number | null;
+  rapAfter: number;
+  at: string;
 }

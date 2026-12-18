@@ -27,6 +27,9 @@ async function sessionView(app: FastifyInstance, s: PanelSession, principal?: Pr
     mustChangePassword: s.mustChangePassword,
     canManageUsers: p ? can(p, 'users:manage') : false,
     canCreateProjects: p ? can(p, 'projects:create') : false,
+    canReadUsers: p ? can(p, 'users:read') : false,
+    canReadAudit: p ? can(p, 'audit:read') : false,
+    canManageGlobalRoles: p ? can(p, 'global_roles:manage') : false,
   };
 }
 

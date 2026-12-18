@@ -1,5 +1,5 @@
 import { Link, Navigate, NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { api, type GameCapabilities } from '../api';
 import { useAsync } from '../useAsync';
 import { EmptyState, ErrorState, LoadingState, TimeCell, num } from '../ui';
@@ -36,15 +36,13 @@ export function GameDetail() {
 
   return (
     <div className="page">
-      <div>
-        <Link to="/games" className="btn btn-ghost btn-sm" style={{ marginLeft: 'calc(var(--sp-2) * -1)' }}>
-          <ChevronLeft size={14} />
-          Games
-        </Link>
-      </div>
-
       <div className="page-head">
         <div>
+          <div className="eyebrow">
+            <Link to="/games">Games</Link>
+            <ChevronRight size={12} />
+            <Link to={`/projects/${encodeURIComponent(g.projectId)}`}>{g.projectName}</Link>
+          </div>
           <h1 className="page-title">{g.name}</h1>
           <div className="row" style={{ marginTop: 4 }}>
             <span className="mono" style={{ color: 'var(--fg-subtle)' }}>
@@ -88,6 +86,8 @@ export function GameDetail() {
         {g.can.stock ? <Tab to="stock" label="Stock" count={g.stockKeys} /> : null}
         {g.can.serial ? <Tab to="serial" label="Serials" count={g.serialKeys} /> : null}
         {g.can.keys ? <Tab to="keys" label="API keys" count={g.activeKeys} /> : null}
+        {g.can.groups ? <Tab to="groups" label="Groups" /> : null}
+        {g.can.rap ? <Tab to="rap" label="RAP" /> : null}
         {g.can.funnel ? <Tab to="funnels" label="Funnels" count={g.funnels} /> : null}
         <Tab to="webhook" label="Discord log" />
         {g.can.config ? <Tab to="config" label="Config" count={g.configs} /> : null}
@@ -119,6 +119,6 @@ export interface GameContext {
 /** The game's landing tab: the first one the person's role can open. */
 export function GameIndexRedirect() {
   const { can } = useOutletContext<GameContext>();
-  const to = can.stock ? 'stock' : can.serial ? 'serial' : can.funnel ? 'funnels' : can.config ? 'config' : 'roblox';
+  const to = can.stock ? 'stock' : can.serial ? 'serial' : can.groups ? 'groups' : can.rap ? 'rap' : can.funnel ? 'funnels' : can.config ? 'config' : 'roblox';
   return <Navigate to={to} replace />;
 }

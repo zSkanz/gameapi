@@ -26,4 +26,9 @@ async function walk(dir) {
 }
 
 await walk(SRC);
+
+// The Roblox package, served for download from /docs (the runtime image ships only dist/).
+await fs.mkdir(path.join(DIST, 'client'), { recursive: true });
+await fs.copyFile(path.join(root, 'clients/roblox/GameApiClient.lua'), path.join(DIST, 'client/GameApiClient.lua'));
+console.log('copied clients/roblox/GameApiClient.lua -> client/');
 console.log('assets copied to dist/');

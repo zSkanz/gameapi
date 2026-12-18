@@ -138,6 +138,18 @@ describe.skipIf(!DB_URL)('stock + serial (real Postgres + Redis)', () => {
     const issue = j.body.data.endpoints.find((e: { path: string }) => e.path.endsWith('/serial/:serialKey/issue'));
     expect(issue.roblox).toContain('const HttpService');
     expect(issue.roblox).not.toContain('Content-Type'); // no body -> no JSON header
+    expect(d.body).toContain('/docs/client/GameApiClient.rbxmx');
+  });
+
+  it('serves the Roblox package for download from the docs', async () => {
+    const m = await app.inject({ method: 'GET', url: '/docs/client/GameApiClient.rbxmx' });
+    expect(m.statusCode).toBe(200);
+    expect(m.headers['content-disposition']).toContain('GameApiClient.rbxmx');
+    expect(m.body).toContain('<Item class="ModuleScript"');
+    expect(m.body).toContain('<string name="Name">GameApiClient</string>');
+    const l = await app.inject({ method: 'GET', url: '/docs/client/GameApiClient.lua' });
+    expect(l.statusCode).toBe(200);
+    expect(l.body.startsWith('--!strict')).toBe(true);
   });
 });
 

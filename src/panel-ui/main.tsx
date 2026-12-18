@@ -21,6 +21,21 @@ import { MyAccount } from './pages/MyAccount';
 import { NotFound } from './pages/NotFound';
 import { RobloxLookup } from './pages/RobloxLookup';
 import { ConfigTab } from './pages/ConfigTab';
+import { Overview } from './pages/Overview';
+import { Projects } from './pages/Projects';
+import {
+  ProjectAuditTab,
+  ProjectDetail,
+  ProjectGamesTab,
+  ProjectIndexRedirect,
+  ProjectKeysTab,
+  ProjectMembersTab,
+  ProjectRolesTab,
+  ProjectSettingsTab,
+} from './pages/ProjectDetail';
+import { AuditLog } from './pages/AuditLog';
+import { GroupsTab } from './pages/GroupsTab';
+import { RapTab } from './pages/RapTab';
 import '@fontsource-variable/inter';
 import './app.css';
 
@@ -58,7 +73,12 @@ function RequireAuth() {
 /** Account management. UX only: the server enforces users:manage on every /users route. */
 function RequireUserAdmin() {
   const { canManageUsers } = useAuth();
-  return canManageUsers ? <Outlet /> : <Navigate to="/games" replace />;
+  return canManageUsers ? <Outlet /> : <Navigate to="/overview" replace />;
+}
+
+function RequireAudit() {
+  const { canReadAudit } = useAuth();
+  return canReadAudit ? <Outlet /> : <Navigate to="/overview" replace />;
 }
 
 function App() {
@@ -67,7 +87,18 @@ function App() {
       <Route path="/login" element={<Login />} />
       <Route element={<RequireAuth />}>
         <Route element={<Shell />}>
-          <Route index element={<Navigate to="/games" replace />} />
+          <Route index element={<Navigate to="/overview" replace />} />
+          <Route path="overview" element={<Overview />} />
+          <Route path="projects" element={<Projects />} />
+          <Route path="projects/:projectId" element={<ProjectDetail />}>
+            <Route index element={<ProjectIndexRedirect />} />
+            <Route path="games" element={<ProjectGamesTab />} />
+            <Route path="members" element={<ProjectMembersTab />} />
+            <Route path="roles" element={<ProjectRolesTab />} />
+            <Route path="keys" element={<ProjectKeysTab />} />
+            <Route path="audit" element={<ProjectAuditTab />} />
+            <Route path="settings" element={<ProjectSettingsTab />} />
+          </Route>
           <Route path="games" element={<Games />} />
           <Route path="games/:gameId" element={<GameDetail />}>
             <Route index element={<GameIndexRedirect />} />
@@ -76,6 +107,8 @@ function App() {
             <Route path="keys" element={<KeysTab />} />
             <Route path="webhook" element={<WebhookTab />} />
             <Route path="config" element={<ConfigTab />} />
+            <Route path="groups" element={<GroupsTab />} />
+            <Route path="rap" element={<RapTab />} />
             <Route path="roblox" element={<RobloxTab />} />
             <Route path="client" element={<ClientTab />} />
             {/* Nested rather than two sibling paths, so the detail page's relative ".." lands
@@ -85,6 +118,9 @@ function App() {
               <Route index element={<FunnelTab />} />
               <Route path=":funnelName" element={<FunnelDetail />} />
             </Route>
+          </Route>
+          <Route element={<RequireAudit />}>
+            <Route path="audit" element={<AuditLog />} />
           </Route>
           <Route element={<RequireUserAdmin />}>
             <Route path="accounts" element={<Accounts />} />

@@ -10,6 +10,8 @@ interface AuthValue {
   canManageUsers: boolean;
   /** Can create a game in a NEW project (global projects:create). */
   canCreateProjects: boolean;
+  canReadAudit: boolean;
+  canManageGlobalRoles: boolean;
   setSession: (s: Session | null) => void;
   signOut: () => Promise<void>;
 }
@@ -73,6 +75,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isOwner: session?.role === 'owner',
       canManageUsers: session?.canManageUsers ?? session?.role === 'owner',
       canCreateProjects: session?.canCreateProjects ?? session?.role === 'owner',
+      canReadAudit: session?.canReadAudit ?? session?.role === 'owner',
+      canManageGlobalRoles: session?.canManageGlobalRoles ?? session?.role === 'owner',
       setSession,
       signOut,
     }),

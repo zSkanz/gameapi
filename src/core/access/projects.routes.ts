@@ -37,10 +37,10 @@ function visibility(req: FastifyRequest, column: string, paramIndex: number): { 
 }
 
 /** Projects, their games, members, API keys and audit log. */
-export function registerProjectRoutes(app: FastifyInstance): void {
+export function registerProjectRoutes(app: FastifyInstance, base = '/v1'): void {
   // ------------------------------------------------------------------ projects
   app.post(
-    '/v1/projects',
+    `${base}/projects`,
     {
       preHandler: [requireGlobal('projects:create')],
       config: {
@@ -76,7 +76,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.get(
-    '/v1/projects',
+    `${base}/projects`,
     { config: { docs: { group: 'Projects', summary: 'List the projects you can see (all of them with a global role), paginated.' } } },
     async (req) => {
       const { limit, offset } = parseInput(ListQuery, req.query);
@@ -95,7 +95,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.get(
-    '/v1/projects/:projectId',
+    `${base}/projects/:projectId`,
     { preHandler: [requireProject('project:read')], config: { docs: { group: 'Projects', summary: 'A project with counts of games, members and active API keys.' } } },
     async (req) => {
       const { projectId } = parseInput(ProjectParams, req.params);
@@ -114,7 +114,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.patch(
-    '/v1/projects/:projectId',
+    `${base}/projects/:projectId`,
     {
       preHandler: [requireProject('project:update')],
       config: { docs: { group: 'Projects', summary: 'Rename, or disable/enable a project. A disabled project rejects every game call.', body: UpdateProjectBody, requestExample: { status: 'disabled' } } },
@@ -138,7 +138,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
 
   // ------------------------------------------------------------------ games
   app.get(
-    '/v1/games',
+    `${base}/games`,
     { config: { docs: { group: 'Games', summary: 'List every game you can see, across projects, paginated. Query: ?limit=100&offset=0.' } } },
     async (req) => {
       const { limit, offset } = parseInput(ListQuery, req.query);
@@ -157,7 +157,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.get(
-    '/v1/projects/:projectId/games',
+    `${base}/projects/:projectId/games`,
     { preHandler: [requireProject('games:read')], config: { docs: { group: 'Games', summary: 'List the games of a project, paginated.' } } },
     async (req) => {
       const { projectId } = parseInput(ProjectParams, req.params);
@@ -175,7 +175,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.post(
-    '/v1/projects/:projectId/games',
+    `${base}/projects/:projectId/games`,
     {
       preHandler: [requireProject('games:manage')],
       config: {
@@ -207,7 +207,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.patch(
-    '/v1/projects/:projectId/games/:gameId',
+    `${base}/projects/:projectId/games/:gameId`,
     {
       preHandler: [requireProject('games:manage')],
       config: { docs: { group: 'Games', summary: 'Rename a game, disable/enable it, or change its key quota.', body: UpdateGameBody, requestExample: { status: 'disabled' } } },
@@ -232,7 +232,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
 
   // ------------------------------------------------------------------ members
   app.get(
-    '/v1/projects/:projectId/members',
+    `${base}/projects/:projectId/members`,
     { preHandler: [requireProject('members:read')], config: { docs: { group: 'Members', summary: 'List the people in the project with their role, paginated.' } } },
     async (req) => {
       const { projectId } = parseInput(ProjectParams, req.params);
@@ -253,7 +253,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.post(
-    '/v1/projects/:projectId/members',
+    `${base}/projects/:projectId/members`,
     {
       preHandler: [requireProject('members:manage')],
       config: {
@@ -291,7 +291,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.patch(
-    '/v1/projects/:projectId/members/:userId',
+    `${base}/projects/:projectId/members/:userId`,
     {
       preHandler: [requireProject('members:manage')],
       config: { docs: { group: 'Members', summary: "Change a member's role. You must hold every permission of both the old and the new role.", body: UpdateMemberBody, requestExample: { roleId: 'project:admin' } } },
@@ -319,7 +319,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.delete(
-    '/v1/projects/:projectId/members/:userId',
+    `${base}/projects/:projectId/members/:userId`,
     { config: { docs: { group: 'Members', summary: 'Remove a member (members:manage), or leave a project yourself. The last owner cannot leave.' } } },
     async (req) => {
       const { projectId, userId } = parseInput(ProjectUserParams, req.params);
@@ -342,7 +342,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
 
   // ------------------------------------------------------------------ API keys
   app.get(
-    '/v1/projects/:projectId/api-keys',
+    `${base}/projects/:projectId/api-keys`,
     { preHandler: [requireProject('keys:read')], config: { docs: { group: 'API keys', summary: 'List the API keys of the project (the secret is never shown again).' } } },
     async (req) => {
       const { projectId } = parseInput(ProjectParams, req.params);
@@ -352,7 +352,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.post(
-    '/v1/projects/:projectId/api-keys',
+    `${base}/projects/:projectId/api-keys`,
     {
       preHandler: [requireProject('keys:manage')],
       config: {
@@ -385,7 +385,7 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   app.delete(
-    '/v1/projects/:projectId/api-keys/:keyId',
+    `${base}/projects/:projectId/api-keys/:keyId`,
     { preHandler: [requireProject('keys:manage')], config: { docs: { group: 'API keys', summary: 'Revoke an API key. It stops working within AUTH_CACHE_TTL_SECONDS on every server.' } } },
     async (req) => {
       const { projectId, keyId } = parseInput(ProjectKeyParams, req.params);
@@ -424,13 +424,13 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   };
 
   app.get(
-    '/v1/projects/:projectId/audit',
+    `${base}/projects/:projectId/audit`,
     { preHandler: [requireProject('audit:read')], config: { docs: { group: 'Audit', summary: 'Audit log of the project, newest first. Query: ?action=member.add&limit=100&offset=0.' } } },
     async (req) => auditList(req, parseInput(ProjectParams, req.params).projectId),
   );
 
   app.get(
-    '/v1/audit',
+    `${base}/audit`,
     { preHandler: [requireGlobal('audit:read')], config: { docs: { group: 'Audit', summary: 'Audit log of the whole platform (global audit:read).' } } },
     async (req) => auditList(req, null),
   );

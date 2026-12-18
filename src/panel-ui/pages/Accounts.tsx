@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { KeyRound, Plus, ShieldCheck, UserMinus, UserCheck } from 'lucide-react';
+import { Fingerprint, KeyRound, Plus, ShieldCheck, UserMinus, UserCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api, errorMessage, type Role, type User } from '../api';
 import { useAuth } from '../auth';
 import { useAsync } from '../useAsync';
@@ -23,6 +24,7 @@ export function Accounts() {
 
   const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<User | null>(null);
+  const [access, setAccess] = useState<User | null>(null);
   /** Outlives the dialog that produced it — see KeysTab for the same shape. */
   const [secret, setSecret] = useState<{ username: string; password: string } | null>(null);
 
@@ -109,6 +111,10 @@ export function Accounts() {
                       </td>
                       <td className="actions">
                         <div className="row" style={{ justifyContent: 'flex-end' }}>
+                          <button className="btn btn-sm" onClick={() => setAccess(u)} title="Projects and global roles">
+                            <Fingerprint size={13} />
+                            Access
+                          </button>
                           <button className="btn btn-sm" onClick={() => setResetting(u)} title="Generate a new password">
                             <KeyRound size={13} />
                             Reset
@@ -159,6 +165,8 @@ export function Accounts() {
           }}
         />
       ) : null}
+
+      {access ? <AccessDialog user={access} onClose={() => setAccess(null)} onChanged={users.reload} /> : null}
 
       {resetting ? (
         <ResetPasswordDialog
@@ -315,5 +323,115 @@ function ResetPasswordDialog({
         shown once, here.
       </p>
     </ConfirmModal>
+  );
+}
+
+/** Where a person has access: their project memberships and their global roles. */
+function AccessDialog({ user, onClose, onChanged }: { user: User; onClose: () => void; onChanged: () => void }) {
+  const { canManageGlobalRoles } = useAuth();
+  const toast = useToast();
+  const detail = useAsync((signal) => api.getUserAccess(user.userId, signal), [user.userId]);
+  const roles = useAsync((signal) => (canManageGlobalRoles ? api.listGlobalRoles(signal) : Promise.resolve(null)), [canManageGlobalRoles]);
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const current = picked ?? detail.data?.globalRoles.map((r) => r.roleId) ?? [];
+
+  async function save() {
+    setBusy(true);
+    try {
+      await api.setGlobalRoles(user.userId, current);
+      toast.success(`Saved global roles of ${user.username}.`);
+      setPicked(null);
+      detail.reload();
+      onChanged();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={`Access of ${user.name || user.username}`}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+          {canManageGlobalRoles ? (
+            <button className="btn btn-primary" disabled={busy || picked === null} onClick={() => void save()}>
+              {busy ? <Spinner size={14} /> : null}
+              Save global roles
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="dialog-body">
+        {detail.loading && !detail.data ? (
+          <LoadingState />
+        ) : detail.error ? (
+          <ErrorState error={detail.error} retry={detail.reload} />
+        ) : detail.data ? (
+          <>
+            <div className="field">
+              <span className="label">Projects</span>
+              {detail.data.memberships.length === 0 ? (
+                <span className="hint">Not a member of any project.</span>
+              ) : (
+                <div className="card">
+                  <div className="list">
+                    {detail.data.memberships.map((m) => (
+                      <Link key={m.projectId} className="list-item" to={`/projects/${encodeURIComponent(m.projectId)}/members`} onClick={onClose}>
+                        <div className="list-main">
+                          <div className="list-title">{m.projectName}</div>
+                          <div className="list-meta mono">{m.projectId}</div>
+                        </div>
+                        <span className="badge badge-member">{m.roleName}</span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="field">
+              <span className="label">Global roles (apply to every project)</span>
+              {canManageGlobalRoles && roles.data ? (
+                <div className="perm-grid">
+                  {roles.data.items.map((r) => (
+                    <label key={r.roleId} className="perm">
+                      <input
+                        type="checkbox"
+                        checked={current.includes(r.roleId)}
+                        onChange={(e) =>
+                          setPicked(e.target.checked ? [...current, r.roleId] : current.filter((x) => x !== r.roleId))
+                        }
+                      />
+                      <span>
+                        <div className="perm-name">{r.name}</div>
+                        <div className="perm-desc">{r.description ?? r.permissions.join(', ')}</div>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ) : detail.data.globalRoles.length === 0 ? (
+                <span className="hint">None.</span>
+              ) : (
+                <div className="chips">
+                  {detail.data.globalRoles.map((r) => (
+                    <span key={r.roleId} className="chip">
+                      {r.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        ) : null}
+      </div>
+    </Modal>
   );
 }

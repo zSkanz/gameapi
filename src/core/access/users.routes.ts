@@ -27,9 +27,9 @@ async function assertCanManageUser(db: Queryable, req: FastifyRequest, userId: s
 }
 
 /** Platform-level user administration (global permissions users:read / users:manage / global_roles:manage). */
-export function registerUserRoutes(app: FastifyInstance): void {
+export function registerUserRoutes(app: FastifyInstance, base = '/v1'): void {
   app.post(
-    '/v1/users',
+    `${base}/users`,
     {
       preHandler: [requireGlobal('users:manage')],
       config: {
@@ -69,7 +69,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
   );
 
   app.get(
-    '/v1/users',
+    `${base}/users`,
     { preHandler: [requireGlobal('users:read')], config: { docs: { group: 'Users', summary: 'List users, paginated. Query: ?q=<e-mail or name>&limit=100&offset=0.' } } },
     async (req) => {
       const { limit, offset, q } = parseInput(UserListQuery, req.query);
@@ -89,7 +89,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
   );
 
   app.get(
-    '/v1/users/:userId',
+    `${base}/users/:userId`,
     { config: { docs: { group: 'Users', summary: 'A user with global roles and project memberships (users:read, or yourself).' } } },
     async (req) => {
       const { userId } = parseInput(UserParams, req.params);
@@ -116,7 +116,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
   );
 
   app.patch(
-    '/v1/users/:userId',
+    `${base}/users/:userId`,
     {
       preHandler: [requireGlobal('users:manage')],
       config: {
@@ -157,7 +157,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
   );
 
   app.put(
-    '/v1/users/:userId/global-roles',
+    `${base}/users/:userId/global-roles`,
     {
       preHandler: [requireGlobal('global_roles:manage')],
       config: {

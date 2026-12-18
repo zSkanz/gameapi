@@ -283,6 +283,15 @@ table.params td:first-child{width:38%; padding-right:10px}
 .t-key{color:var(--t-key)} .t-str{color:var(--t-str)} .t-num{color:var(--t-num)} .t-lit{color:var(--t-lit)}
 .t-kw{color:var(--t-kw)} .t-com{color:var(--t-com); font-style:italic} .t-fn{color:var(--t-fn)}
 .m-get{background:var(--get)} .m-post{background:var(--post)} .m-put{background:var(--put)} .m-patch{background:var(--patch)} .m-delete{background:var(--delete)}
+.download{display:flex; gap:18px; align-items:center; flex-wrap:wrap; margin:0 0 22px; padding:18px 20px; border:1px solid var(--line); border-radius:14px; background:linear-gradient(120deg,var(--accent-soft),transparent 70%)}
+.download-icon{width:44px; height:44px; border-radius:12px; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:20px; flex:none}
+.download-text{flex:1; min-width:260px}
+.download-text h3{margin:0 0 4px; font-size:16px}
+.download-text p{margin:0; color:var(--muted); font-size:14px}
+.download-actions{display:flex; gap:8px; flex-wrap:wrap}
+.dl-btn{display:inline-flex; align-items:center; height:36px; padding:0 14px; border-radius:9px; border:1px solid var(--line); font-weight:600; font-size:13.5px; color:inherit; background:var(--bg, transparent)}
+.dl-btn:hover{border-color:var(--accent); text-decoration:none}
+.dl-primary{background:var(--accent); border-color:var(--accent); color:#fff}
 .hidden{display:none !important}
 .empty{display:none; color:var(--muted); padding:40px 0}
 footer{margin-top:48px; color:var(--muted); font-size:13px}
@@ -301,6 +310,17 @@ footer{margin-top:48px; color:var(--muted); font-size:13px}
     <div class="hero">
       <h1>API reference</h1>
       <p>HTTP API for Roblox game servers and the people who run them. ${endpoints.length} endpoints, generated from the running code.</p>
+    </div>
+    <div class="download" id="roblox-package">
+      <div class="download-icon" aria-hidden="true">⬇</div>
+      <div class="download-text">
+        <h3>Roblox package</h3>
+        <p>The Luau client for game servers: retries, exactly-once mutations, stock, serials, groups, RAP, live configs and funnels. Drop the model into <code>ServerScriptService</code>, then <code>require</code> it.</p>
+      </div>
+      <div class="download-actions">
+        <a class="dl-btn dl-primary" href="/docs/client/GameApiClient.rbxmx" download>Download model (.rbxmx)</a>
+        <a class="dl-btn" href="/docs/client/GameApiClient.lua" download>Source (.lua)</a>
+      </div>
     </div>
     <div class="cards">
       <div class="card"><h3>Authentication</h3><p>Game servers send <code>X-Api-Key</code> (a project key). People send <code>Authorization: Bearer &lt;token&gt;</code> from <code>/v1/auth/login</code>.</p></div>

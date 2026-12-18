@@ -47,6 +47,7 @@ export const CreateGameBody = z
 
 export const GameListQuery = ListQuery.extend({
   q: z.string().max(64).optional(),
+  projectId: z.string().regex(GAME_ID_REGEX).optional(),
   includeDeleted: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 });
 

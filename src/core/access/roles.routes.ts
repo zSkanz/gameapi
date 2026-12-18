@@ -20,9 +20,9 @@ const ROLE_EXAMPLE = { name: 'live-ops', description: 'Runs events: edits stock,
  * Custom roles can be created per project (`/v1/projects/:projectId/roles`) or globally
  * (`/v1/roles`). Nobody can put a permission in a role that they don't hold themselves.
  */
-export function registerRoleRoutes(app: FastifyInstance): void {
+export function registerRoleRoutes(app: FastifyInstance, base = '/v1'): void {
   app.get(
-    '/v1/permissions',
+    `${base}/permissions`,
     { config: { docs: { group: 'Roles', summary: 'The permission catalog: project permissions and global-only permissions.' } } },
     async (req) => {
       const d = (p: keyof typeof PERMISSION_DESCRIPTIONS) => ({ permission: p, description: PERMISSION_DESCRIPTIONS[p] });
@@ -94,7 +94,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
 
   // ---- global roles ----
   app.get(
-    '/v1/roles',
+    `${base}/roles`,
     { config: { docs: { group: 'Roles', summary: 'List global roles (system and custom).' } } },
     async (req) => {
       const r = await app.pg.query(`SELECT * FROM role WHERE scope = 'global' ORDER BY is_system DESC, name`);
@@ -102,7 +102,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
     },
   );
   app.post(
-    '/v1/roles',
+    `${base}/roles`,
     {
       preHandler: [requireGlobal('global_roles:manage')],
       config: { docs: { group: 'Roles', summary: 'Create a custom global role (applies to every project).', body: CreateRoleBody, requestExample: { ...ROLE_EXAMPLE, permissions: ['project:read', 'audit:read', 'users:read'] } } },
@@ -110,19 +110,19 @@ export function registerRoleRoutes(app: FastifyInstance): void {
     async (req) => create(req, { scope: 'global', projectId: null }),
   );
   app.patch(
-    '/v1/roles/:roleId',
+    `${base}/roles/:roleId`,
     { preHandler: [requireGlobal('global_roles:manage')], config: { docs: { group: 'Roles', summary: 'Edit a custom global role.', body: UpdateRoleBody } } },
     async (req) => update(req, { scope: 'global', projectId: null }, parseInput(RoleParams, req.params).roleId),
   );
   app.delete(
-    '/v1/roles/:roleId',
+    `${base}/roles/:roleId`,
     { preHandler: [requireGlobal('global_roles:manage')], config: { docs: { group: 'Roles', summary: 'Delete a custom global role that nobody holds.' } } },
     async (req) => remove(req, { scope: 'global', projectId: null }, parseInput(RoleParams, req.params).roleId),
   );
 
   // ---- project roles ----
   app.get(
-    '/v1/projects/:projectId/roles',
+    `${base}/projects/:projectId/roles`,
     { preHandler: [requireProject('members:read')], config: { docs: { group: 'Roles', summary: 'Roles usable in the project: the system roles plus its custom roles.' } } },
     async (req) => {
       const { projectId } = parseInput(ProjectParams, req.params);
@@ -134,7 +134,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
     },
   );
   app.post(
-    '/v1/projects/:projectId/roles',
+    `${base}/projects/:projectId/roles`,
     {
       preHandler: [requireProject('roles:manage')],
       config: { docs: { group: 'Roles', summary: 'Create a custom role in this project.', body: CreateRoleBody, requestExample: ROLE_EXAMPLE } },
@@ -142,7 +142,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
     async (req) => create(req, { scope: 'project', projectId: parseInput(ProjectParams, req.params).projectId }),
   );
   app.patch(
-    '/v1/projects/:projectId/roles/:roleId',
+    `${base}/projects/:projectId/roles/:roleId`,
     { preHandler: [requireProject('roles:manage')], config: { docs: { group: 'Roles', summary: 'Edit a custom role of this project.', body: UpdateRoleBody } } },
     async (req) => {
       const { projectId, roleId } = parseInput(ProjectRoleParams, req.params);
@@ -150,7 +150,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
     },
   );
   app.delete(
-    '/v1/projects/:projectId/roles/:roleId',
+    `${base}/projects/:projectId/roles/:roleId`,
     { preHandler: [requireProject('roles:manage')], config: { docs: { group: 'Roles', summary: 'Delete a custom role of this project that no member holds.' } } },
     async (req) => {
       const { projectId, roleId } = parseInput(ProjectRoleParams, req.params);
