@@ -89,6 +89,7 @@ export function GameDetail() {
         {g.can.groups ? <Tab to="groups" label="Groups" /> : null}
         {g.can.rap ? <Tab to="rap" label="RAP" /> : null}
         {g.can.images ? <Tab to="images" label="Images" /> : null}
+        {g.can.scripts ? <Tab to="scripts" label="Scripts" /> : null}
         {g.can.funnel ? <Tab to="funnels" label="Funnels" count={g.funnels} /> : null}
         <Tab to="webhook" label="Discord log" />
         {g.can.config ? <Tab to="config" label="Config" count={g.configs} /> : null}

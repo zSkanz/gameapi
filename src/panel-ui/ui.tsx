@@ -354,12 +354,15 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
  */
 export function CollapsibleCard({
   title,
+  subtitle,
   icon,
   actions,
   children,
   defaultOpen = false,
 }: {
   title: ReactNode;
+  /** One line under the title, shown open or closed. */
+  subtitle?: ReactNode;
   icon?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
@@ -379,7 +382,10 @@ export function CollapsibleCard({
         >
           <ChevronRight size={15} className="card-chevron" aria-hidden />
           {icon}
-          <span className="card-title">{title}</span>
+          <span className="card-title-wrap">
+            <span className="card-title">{title}</span>
+            {subtitle ? <span className="card-subtitle">{subtitle}</span> : null}
+          </span>
         </button>
         {actions}
       </div>

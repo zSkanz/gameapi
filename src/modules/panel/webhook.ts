@@ -80,6 +80,7 @@ export const WEBHOOK_CHANNELS = [
   { channel: 'groups', label: 'Groups', description: 'Guilds and clans: members, roles, treasury, inventory.' },
   { channel: 'rap', label: 'RAP', description: 'Recorded sales and manual RAP corrections.' },
   { channel: 'images', label: 'Images', description: 'Image codes created, approved, rejected or deleted.' },
+  { channel: 'scripts', label: 'Scripts', description: 'Game scripts created, edited, turned on or off, or deleted.' },
   { channel: 'keys', label: 'API keys', description: 'Game and project keys created, edited or revoked.' },
   { channel: 'access', label: 'People and roles', description: 'People added or removed, role changes, project settings.' },
   { channel: 'config', label: 'Live config', description: 'Config versions published or staged.' },
@@ -91,7 +92,7 @@ export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number]['channel'];
 export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [WebhookChannel, ...WebhookChannel[]];
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
-  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', 'API keys': 'keys', Access: 'access', Project: 'access',
+  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'API keys': 'keys', Access: 'access', Project: 'access',
   Config: 'config', Funnels: 'funnels', Roblox: 'roblox',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
@@ -434,6 +435,29 @@ export function describeAction(ctx: ActionContext): Described | null {
   if (r.endsWith('/images/:code') && m === 'DELETE') {
     return D({ emoji: '🗑️', title: 'Image deleted', category: 'Images', tab: 'images', colour: COLOUR.danger, text: `deleted the image ${code(ctx.params.code)}; the code no longer works in game`, fields: [f('Code', code(ctx.params.code))] });
   }
+
+  // ---- scripts ----
+  if (r.endsWith('/scripts/:scriptId') && m === 'PUT') {
+    const created = res.created === true;
+    const routes = Array.isArray(res.routes) ? res.routes.map((x: any) => `${x.method} ${x.path}`) : [];
+    return D({
+      emoji: '📜', title: created ? 'Script created' : 'Script updated', category: 'Scripts', tab: 'scripts', colour: created ? COLOUR.create : COLOUR.edit,
+      text: `${created ? 'created' : 'saved a new version of'} the script ${code(ctx.params.scriptId)}`,
+      fields: [f('Script', code(ctx.params.scriptId)), f('Version', n(res.version)), f('Routes', list(routes), false)],
+    });
+  }
+  if (r.endsWith('/scripts/:scriptId') && m === 'PATCH') {
+    const on = b.enabled;
+    return D({
+      emoji: on === false ? '⏸️' : on === true ? '▶️' : '📜', title: on === false ? 'Script turned off' : on === true ? 'Script turned on' : 'Script settings changed', category: 'Scripts', tab: 'scripts',
+      colour: on === false ? COLOUR.danger : COLOUR.edit, text: `${on === false ? 'turned off' : on === true ? 'turned on' : 'changed the settings of'} the script ${code(ctx.params.scriptId)}`,
+      fields: [f('Script', code(ctx.params.scriptId))],
+    });
+  }
+  if (r.endsWith('/scripts/:scriptId') && m === 'DELETE') {
+    return D({ emoji: '🗑️', title: 'Script deleted', category: 'Scripts', tab: 'scripts', colour: COLOUR.danger, text: `deleted the script ${code(ctx.params.scriptId)}; its routes stop answering`, fields: [f('Script', code(ctx.params.scriptId))] });
+  }
+  if (r.includes('/scripts/')) return null; // runs, tests and kv: too frequent to log
 
   // ---- funnels ----
   // The funnel name is in its own param, so `key` (stockKey ?? serialKey) is empty here.

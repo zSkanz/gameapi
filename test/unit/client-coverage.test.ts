@@ -104,6 +104,8 @@ describe('the Luau client and the server agree', () => {
       ['image load', 'GET', '/games/x/images/x'],
       ['image info', 'GET', '/games/x/images/x/info'],
     ];
+    // runScript passes the method through, so the scan above cannot see it: check it directly.
+    expect(CLIENT).toContain('`/scripts/{encodeKey(scriptId)}/run{route}`');
     const uncovered = required.filter(([, method, path]) => !has(method, path)).map(([name]) => name);
     expect(uncovered, 'server endpoint with no way to call it from a game').toEqual([]);
   });

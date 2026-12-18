@@ -48,6 +48,8 @@ export interface GameCapabilities {
   rapWrite: boolean;
   images: boolean;
   imagesWrite: boolean;
+  scripts: boolean;
+  scriptsWrite: boolean;
   projectUpdate: boolean;
   roles: boolean;
   audit: boolean;
@@ -472,6 +474,69 @@ export const api = {
   imageSettings: (gameId: string, signal?: AbortSignal) => request<ImageSettings>('GET', `${game(gameId)}/images/settings`, sig(signal)),
   putImageSettings: (gameId: string, body: Partial<ImageSettings>) => request<ImageSettings>('PUT', `${game(gameId)}/images/settings`, { body }),
 };
+
+export const scriptsApi = {
+  list: (gameId: string, signal?: AbortSignal) => request<ScriptSummary[]>('GET', `${game(gameId)}/scripts`, sig(signal)),
+  get: (gameId: string, scriptId: string, signal?: AbortSignal) => request<Script>('GET', scr_(gameId, scriptId), sig(signal)),
+  put: (gameId: string, scriptId: string, body: { name: string; description?: string | null; source: string; enabled?: boolean; timeoutMs?: number; memoryMb?: number; expectedVersion?: number }) =>
+    request<Script & { created: boolean }>('PUT', scr_(gameId, scriptId), { body }),
+  patch: (gameId: string, scriptId: string, body: { enabled?: boolean; name?: string; timeoutMs?: number; memoryMb?: number }) =>
+    request<ScriptSummary>('PATCH', scr_(gameId, scriptId), { body }),
+  remove: (gameId: string, scriptId: string) => request<{ deleted: true }>('DELETE', scr_(gameId, scriptId)),
+  test: (gameId: string, scriptId: string, body: { source?: string; method: string; path: string; body?: unknown; timeoutMs?: number; memoryMb?: number }) =>
+    request<ScriptTestResult>('POST', `${scr_(gameId, scriptId)}/test`, { body }),
+  runs: (gameId: string, scriptId: string, signal?: AbortSignal) => request<ScriptRun[]>('GET', `${scr_(gameId, scriptId)}/runs`, sig(signal)),
+  kv: (gameId: string, prefix: string, signal?: AbortSignal) =>
+    request<{ key: string; value: unknown; expiresAt: string | null; updatedAt: string }[]>('GET', `${game(gameId)}/scripts/kv`, { query: { prefix, limit: 200 }, ...sig(signal) }),
+  kvDelete: (gameId: string, key: string) => request<{ deleted: boolean }>('DELETE', `${game(gameId)}/scripts/kv`, { query: { key } }),
+};
+const scr_ = (gameId: string, scriptId: string) => `/games/${encodeURIComponent(gameId)}/scripts/${encodeURIComponent(scriptId)}`;
+
+export interface ScriptSummary {
+  scriptId: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  timeoutMs: number;
+  memoryMb: number;
+  routes: { method: string; path: string }[];
+  version: number;
+  runs: number;
+  errors: number;
+  avgMs: number | null;
+  lastRunAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface Script extends ScriptSummary {
+  source: string;
+}
+export interface ScriptLog {
+  level: 'info' | 'warn' | 'error';
+  msg: string;
+  ms: number;
+}
+export interface ScriptTestResult {
+  ok: boolean;
+  status: number;
+  data?: unknown;
+  error?: { status: number; code: string; message: string };
+  logs: ScriptLog[];
+  ms: number;
+}
+export interface ScriptRun {
+  at: string;
+  method: string;
+  path: string;
+  ok: boolean;
+  ms: number;
+  caller: string;
+  error: string | null;
+  logs: ScriptLog[];
+}
 
 /** The PNG of a stored image, for <img src>. The session cookie authenticates it. */
 export const imagePreviewUrl = (gameId: string, code: string) => `${BASE}${img_(gameId, code)}/preview.png`;

@@ -744,6 +744,15 @@ function GameApi.createImageFromUrl(self: GameApi, url: string, uploaderId: stri
 	return self:_request("POST", "/images", { url = url, uploaderId = uploaderId, label = label })
 end
 
+-- ── Game scripts ───────────────────────────────────────────────────────────────
+-- Custom endpoints written in the panel (Scripts tab). Returns whatever the script returns;
+-- an error the script raised with fail(status, code, message) comes back as err.code.
+--   const result = api:runScript("image-codes", "POST", "/discord", { url = url, discordUserId = id })
+function GameApi.runScript(self: GameApi, scriptId: string, method: string, path: string, body: any?): any
+	const route = if string.sub(path, 1, 1) == "/" then path else `/{path}`
+	return self:_request(string.upper(method), `/scripts/{encodeKey(scriptId)}/run{route}`, body)
+end
+
 -- ── Roblox data ────────────────────────────────────────────────────────────────
 -- Public Roblox data a game server cannot read itself (HttpService refuses roblox.com). Works
 -- for ANY experience, user or group. Cached server-side (60s for live stats, up to 10 minutes

@@ -21,6 +21,7 @@ import { serialModule } from './modules/serial';
 import { groupsModule } from './modules/groups';
 import { rapModule } from './modules/rap';
 import { imagesModule } from './modules/images';
+import { scriptsModule } from './modules/scripts';
 import { funnelModule } from './modules/funnel';
 import { robloxModule } from './modules/roblox';
 import { configModule } from './modules/config';
@@ -33,6 +34,7 @@ const MODULES: ResourceModule[] = [
   groupsModule,
   rapModule,
   imagesModule,
+  scriptsModule,
   funnelModule,
   robloxModule,
   configModule,
@@ -46,7 +48,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         : {
             level: config.env.LOG_LEVEL,
             // The panel's session cookie IS a credential: never let it reach the logs.
-            redact: ['req.headers["x-api-key"]', 'req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+            redact: ['req.headers["x-api-key"]', 'req.headers.authorization', 'req.headers.cookie', 'req.headers["x-gameapi-internal"]', 'res.headers["set-cookie"]'],
           },
     trustProxy: config.env.TRUST_PROXY,
     bodyLimit: config.env.BODY_LIMIT_BYTES,

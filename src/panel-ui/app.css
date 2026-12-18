@@ -2368,3 +2368,134 @@ dialog:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- collapsible card subtitle ---- */
+.card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+.card-subtitle {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--fg-muted);
+}
+
+/* ---- game scripts ---- */
+.scripts-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .scripts-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.scripts-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.scripts-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.script-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.script-item:last-child {
+  border-bottom: 0;
+}
+.script-item:hover {
+  background: var(--bg-hover);
+}
+.script-item[aria-current='true'] {
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.script-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.script-item-sub {
+  font-size: var(--text-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.script-stats {
+  gap: var(--sp-3);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.script-routes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.script-route {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.script-route-url {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.script-output,
+.script-logs {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.script-log-ms {
+  color: var(--fg-subtle);
+}
+.script-log-warn {
+  color: var(--warn, #b7791f);
+}
+.script-log-error {
+  color: var(--danger);
+}
+.script-kv-value {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.script-ref .kv {
+  grid-template-columns: minmax(0, 280px) 1fr;
+}

@@ -114,10 +114,25 @@ export async function docsPlugin(app: FastifyInstance): Promise<void> {
   const routes: CollectedRoute[] = [];
 
   app.addHook('onRoute', (r) => {
-    const cfg = r.config as { public?: boolean; session?: boolean | 'anon'; docs?: RouteDoc } | undefined;
+    // Read the config lazily: this root hook runs BEFORE a child scope's onRoute hooks, and the
+    // panel's sessionOnly hook (which marks game modules re-mounted under /v1/panel) runs later.
+    type Cfg = { public?: boolean; session?: boolean | 'anon'; docs?: RouteDoc } | undefined;
+    const cfg = () => r.config as Cfg;
     const methods = Array.isArray(r.method) ? r.method : [r.method];
     for (const m of methods) {
-      routes.push({ method: String(m), url: r.url, public: cfg?.public ?? false, session: cfg?.session !== undefined, doc: cfg?.docs });
+      routes.push({
+        method: String(m),
+        url: r.url,
+        get public() {
+          return cfg()?.public ?? false;
+        },
+        get session() {
+          return cfg()?.session !== undefined;
+        },
+        get doc() {
+          return cfg()?.docs;
+        },
+      });
     }
   });
 

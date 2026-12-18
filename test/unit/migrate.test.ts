@@ -29,6 +29,7 @@ describe('migrations', () => {
       'modules/panel/sql/019_game_webhook_route.sql',
       'modules/images/sql/020_images.sql',
       'modules/groups/sql/021_group_leaderboards.sql',
+      'modules/scripts/sql/022_scripts.sql',
     ]);
   });
 

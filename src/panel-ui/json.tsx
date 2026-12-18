@@ -53,12 +53,19 @@ export function JsonEditor({
   onChange,
   placeholder,
   disabled,
+  tokenize = tokenizeJson,
+  rows = 14,
+  minHeight,
 }: {
   id?: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   disabled?: boolean;
+  /** Another highlighter (the Scripts tab passes JavaScript's). Must be lossless. */
+  tokenize?: (code: string) => { text: string; cls: string | null }[];
+  rows?: number;
+  minHeight?: string;
 }): JSX.Element {
   const pre = useRef<HTMLPreElement>(null);
 
@@ -90,7 +97,7 @@ export function JsonEditor({
   return (
     <div className={`json-editor${disabled ? ' disabled' : ''}`}>
       <pre ref={pre} className="json-editor-hl" aria-hidden="true">
-        {tokenizeJson(value).map((tok, i) =>
+        {tokenize(value).map((tok, i) =>
           tok.cls === null ? (
             tok.text
           ) : (
@@ -118,7 +125,8 @@ export function JsonEditor({
         autoComplete="off"
         autoCapitalize="off"
         wrap="off"
-        rows={14}
+        rows={rows}
+        style={minHeight ? { minHeight } : undefined}
       />
     </div>
   );

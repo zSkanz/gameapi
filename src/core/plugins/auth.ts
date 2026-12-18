@@ -3,6 +3,7 @@ import { AuthService } from '../auth/auth-service';
 import { Errors } from '../errors/app-error';
 import { readSessionCookie } from '../auth/cookie';
 import { PanelSessions } from '../auth/session';
+import { INTERNAL_HEADER, resolveInternal } from '../auth/internal-calls';
 
 /** Credential from `Authorization: Bearer <token>` or `X-Api-Key: <token>`. */
 export function presentedToken(req: FastifyRequest): string | null {
@@ -50,6 +51,15 @@ export async function authPlugin(app: FastifyInstance): Promise<void> {
       }
       req.panel = sess;
       req.principal = principal;
+      return;
+    }
+
+    // A game script calling the API as the person or key that ran it (see internal-calls.ts).
+    const internal = req.headers[INTERNAL_HEADER];
+    if (typeof internal === 'string') {
+      const p = resolveInternal(internal);
+      if (!p) throw Errors.unauthenticated();
+      req.principal = p;
       return;
     }
 
