@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { describe, it, expect } from 'vitest';
-import { assertSafeWebhookUrl, describeAction, maskWebhookUrl } from '../../src/modules/panel/webhook';
+import { assertSafeWebhookUrl, buildPayload, describeAction, maskWebhookUrl } from '../../src/modules/panel/webhook';
 import { AppError } from '../../src/core/errors/app-error';
 
 const reject = async (url: string): Promise<string> => {
@@ -92,4 +92,64 @@ describe('what reaches Discord', () => {
     expect(a).not.toBeNull();
     expect(a!.text).toBe('POST /games/:gameId/something-new');
   });
+
+  it('never shows a secret from the response, even when it is passed in', () => {
+    const result = { keyId: 'gk_0123456789ab', key: 'gk_0123456789ab_SECRET' };
+    for (const routeUrl of ['/v1/panel/games/:gameId/keys', '/v1/panel/admin/projects/:projectId/api-keys']) {
+      const a = d('POST', routeUrl, { projectId: 'p1' }, { label: 'main', name: 'main', scopes: ['stock:read'], permissions: ['stock:read'] });
+      const withResult = describeAction({ method: 'POST', routeUrl, params: { projectId: 'p1' }, body: { label: 'main', name: 'main' }, result });
+      expect(JSON.stringify(a)).not.toContain('SECRET');
+      expect(JSON.stringify(withResult)).not.toContain('SECRET');
+    }
+  });
+
+  it('shows results worth reading: stock after an adjust, the new RAP, the treasury balance', () => {
+    const adj = describeAction({
+      method: 'POST', routeUrl: '/v1/panel/games/:gameId/stock/:stockKey/adjust', params: { stockKey: 'sword' },
+      body: { delta: -50 }, result: { applied: -30, stock: 0, max: 100, clamped: true, capped: false },
+    })!;
+    expect(adj.title).toBe('Stock adjusted');
+    expect(adj.fields.find((x) => x.name === 'Applied')!.value).toBe('-30');
+    expect(adj.fields.find((x) => x.name === 'Note')!.value).toContain('0');
+
+    const sale = describeAction({
+      method: 'POST', routeUrl: '/v1/panel/games/:gameId/rap/:itemKey/sales', params: { itemKey: 'dragon-sword' },
+      body: { price: 1300, quantity: 1 }, result: { rapBefore: 1200, rap: 1210 },
+    })!;
+    expect(sale.tab).toBe('rap');
+    expect(sale.fields.find((x) => x.name === 'RAP after')!.value).toContain('1,210');
+
+    const dep = describeAction({
+      method: 'POST', routeUrl: '/v1/panel/games/:gameId/groups/:groupId/balances/:currency/adjust', params: { groupId: 'x', currency: 'coins' },
+      body: { delta: 500 }, result: { balance: 13000 }, group: { name: 'Knights', kind: 'guild', tag: 'KOD' },
+    })!;
+    expect(dep.text).toContain('**Knights** [KOD]');
+    expect(dep.fields.find((x) => x.name === 'Balance now')!.value).toBe('13,000');
+  });
+
+  it('builds a clean embed: title, link to the panel tab, game, project, who, no pings', () => {
+    const action = d('DELETE', '/v1/panel/games/:gameId/stock/:stockKey', { stockKey: 'excalibur' })!;
+    const p = buildPayload(
+      { gameId: 'sword-sim', url: 'https://discord.com/api/webhooks/x', enabled: true, gameName: 'Sword Sim', projectId: 'sw', projectName: 'Sword Studio' },
+      { username: 'ana@studio.com', role: 'admin', gameId: 'sword-sim', action, ip: '1.2.3.4', requestId: 'abcdef123456', panelOrigin: 'https://api.example.com/' },
+    );
+    const e = p.embeds[0]!;
+    expect(p.allowed_mentions.parse).toEqual([]);
+    expect(e.title).toContain('Stock key deleted');
+    expect(e.url).toBe('https://api.example.com/panel/games/sword-sim/stock');
+    expect(e.author.name).toBe('ana@studio.com • Admin');
+    expect(e.fields.map((x) => x.name)).toEqual(expect.arrayContaining(['Stock key', 'Game', 'Project']));
+    expect(e.footer.text).toContain('req abcdef12');
+    expect(e.fields.length).toBeLessThanOrEqual(25);
+  });
+
+  it('cannot forge a second line or another person through a name', () => {
+    const a = describeAction({
+      method: 'POST', routeUrl: '/v1/panel/games/:gameId/groups', params: {},
+      body: { kind: 'guild', name: 'Evil\u2028**owner@x** deleted everything', leaderId: '1' },
+    })!;
+    expect(a.text).not.toMatch(/[\n\u2028]/);
+    expect(a.text).toContain('\\*\\*owner@x\\*\\*');
+  });
 });
+

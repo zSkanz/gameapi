@@ -113,16 +113,47 @@ interface ActionContext {
   routeUrl: string;
   params: Record<string, string | undefined>;
   body: unknown;
+  /**
+   * The response's `data`, for the few routes whose result is worth showing (the stock after an
+   * adjust, the serial number handed out, the new RAP). Read ONLY by the branches that name the
+   * fields they want: /keys, /api-keys and /users responses carry secrets, and no generic code
+   * path here ever looks at this.
+   */
+  result?: unknown;
+  /** The group named by :groupId, looked up before describing (its name, kind and tag). */
+  group?: { name: string; kind: string; tag: string | null } | null;
 }
 
-interface Described {
+export interface EmbedField {
+  name: string;
+  value: string;
+  inline?: boolean;
+}
+
+export interface Described {
   emoji: string;
+  /** Short headline, e.g. "Stock adjusted". */
+  title: string;
+  /** One sentence after the person's name: "adjusted **sword** by -50". */
   text: string;
   colour: number;
+  /** Section of the panel it belongs to, shown in the footer: Stock, Groups, Access… */
+  category: string;
+  /** Details shown as embed fields. Every value already went through line(). */
+  fields: EmbedField[];
+  /** Game tab to link to (stock, serial, keys, groups, rap…), or null. */
+  tab: string | null;
 }
 
-const COLOUR = { create: 0x3ba55d, edit: 0x5865f2, danger: 0xed4245, destroy: 0x992d22 };
-
+export const COLOUR = {
+  create: 0x2ecc71,
+  edit: 0x5865f2,
+  economy: 0xf1c40f,
+  people: 0x9b59b6,
+  danger: 0xed4245,
+  destroy: 0x992d22,
+  info: 0x99aab5,
+};
 
 /**
  * Neutralise Discord markdown in a value we interpolate.
@@ -132,45 +163,58 @@ const COLOUR = { create: 0x3ba55d, edit: 0x5865f2, danger: 0xed4245, destroy: 0x
  * alternative — restricting what a game may call its own funnel — is worse.
  */
 const md = (v: string): string => v.replace(/([\\*_~`|>[\]()])/g, '\\$1');
-const n = (v: unknown): string => (typeof v === 'number' ? v.toLocaleString('en-US') : '?');
+const n = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('en-US') : '?');
+const signed = (v: unknown): string => (typeof v === 'number' ? `${v > 0 ? '+' : ''}${n(v)}` : '?');
 
 /**
- * Sanitise ANY value interpolated into a log line — the single gate every user-derived string in
- * describeAction passes through, replacing per-sink md().
+ * Sanitise ANY value interpolated into a message — the single gate every user-derived string
+ * passes through.
  *
- * The earlier design trusted "these names are charset-restricted upstream" and only hardened the
- * obviously-free-text sinks (topic/message). That was wrong twice over: the API-key label has no
- * charset regex at all, and FUNNEL_NAME_REGEX bans only C0 controls — it permits U+0085/U+2028/
- * U+2029, which Discord renders as line breaks. Both let a privileged caller forge a second log
- * line spoofing another operator. So the rule is now uniform: strip every control byte, the Unicode
- * line/paragraph separators, AND the bidi/invisible format controls Discord acts on (U+202A-202E,
- * U+2066-2069, RLM/LRM, ZWSP, BOM — but NOT ZWJ/ZWNJ, which join legitimate emoji), collapse runs to
- * one space, cap length, THEN md-escape — so one action can only ever produce one legible line,
- * whatever the value or its upstream validation.
+ * Strips every control byte, the Unicode line/paragraph separators and the bidi/invisible format
+ * controls Discord acts on (U+202A-202E, U+2066-2069, RLM/LRM, ZWSP, BOM — but NOT ZWJ/ZWNJ, which
+ * join legitimate emoji), collapses runs to one space, caps length, THEN md-escapes — so a value
+ * can never forge a second line or another operator's name, whatever its upstream validation.
  */
-const line = (v: unknown): string => {
-  const s = typeof v === 'string' ? v : '';
+export const line = (v: unknown, max = 300): string => {
+  const s = typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
   const collapsed = s.replace(/[\x00-\x20\x7F\u0085\u061C\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/g, ' ').trim();
   // Slice by CODE POINTS, not UTF-16 units: a plain slice can cut a surrogate pair and leave a
   // lone surrogate, which Discord 400s and a fire-and-forget delivery then silently drops.
-  return md(Array.from(collapsed).slice(0, 300).join(''));
+  return md(Array.from(collapsed).slice(0, max).join(''));
 };
 
+/** A value shown as inline code. Backticks are removed rather than escaped (escapes don't work in code spans). */
+const code = (v: unknown): string => {
+  const s = line(v, 120).replace(/\\/g, '').replace(/`/g, '');
+  return s ? `\`${s}\`` : '—';
+};
+
+const list = (v: unknown, max = 20): string => {
+  if (!Array.isArray(v) || v.length === 0) return '—';
+  const items = v.filter((x): x is string => typeof x === 'string').slice(0, max).map(code);
+  return items.join(' ') + (v.length > max ? ` +${v.length - max}` : '');
+};
+
+const f = (name: string, value: string, inline = true): EmbedField => ({ name, value: value || '—', inline });
+
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+type Partial_ = Omit<Described, 'fields' | 'tab'> & { fields?: EmbedField[]; tab?: string | null };
+const D = (d: Partial_): Described => ({ fields: [], tab: null, ...d });
+
 /**
- * Turn a request into a line worth reading.
+ * Turn a request into a message worth reading.
  *
- * Reads the REQUEST body, never the response — /keys returns the full API key and /users
- * returns a generated password, and neither may ever reach a chat client. The auth routes are
- * excluded upstream, because their request body holds the password.
+ * Reads the REQUEST body. The response (`result`) is read only by branches that pick named,
+ * non-secret fields from it. The auth routes are excluded upstream, because their request body
+ * holds the password.
  *
  * Unknown routes fall back to the method and path rather than being dropped: a new route
  * should show up in the log the day it ships, even if nobody taught this function about it.
  */
 export function describeAction(ctx: ActionContext): Described | null {
-  const b = (ctx.body ?? {}) as Record<string, unknown>;
-  // EVERY interpolated value goes through line() (control/separator strip + md-escape). Done here,
-  // once, because the per-sink approach kept missing sinks (label, funnel name, displayName) and
-  // each miss is an audit-line forgery. line() is a superset of md(), so it fully replaces it.
+  const b = obj(ctx.body);
+  const res = obj(ctx.result);
   const key = line(ctx.params.stockKey ?? ctx.params.serialKey ?? '');
   const funnel = line(ctx.params.funnelName ?? '?');
   const r = ctx.routeUrl;
@@ -178,101 +222,263 @@ export function describeAction(ctx: ActionContext): Described | null {
 
   // ---- stock ----
   if (r.endsWith('/stock') && m === 'POST') {
-    return { emoji: '📦', text: `created stock key **${line(b.stockKey) || '?'}** — stock ${n(b.stock)} / max ${n(b.max)}`, colour: COLOUR.create };
+    return D({
+      emoji: '📦', title: 'Stock key created', category: 'Stock', tab: 'stock', colour: COLOUR.create,
+      text: `created stock key **${line(b.stockKey) || '?'}**`,
+      fields: [f('Stock key', code(b.stockKey)), f('Stock', n(b.stock)), f('Max', n(b.max))],
+    });
   }
   if (r.endsWith('/stock/:stockKey/stock') && m === 'PUT') {
-    return { emoji: '✏️', text: `set **${key}** stock to ${n(b.stock)}`, colour: COLOUR.edit };
+    return D({
+      emoji: '✏️', title: 'Stock set', category: 'Stock', tab: 'stock', colour: COLOUR.edit,
+      text: `set **${key}** stock to ${n(b.stock)}`,
+      fields: [f('Stock key', code(ctx.params.stockKey)), f('New stock', n(b.stock)), f('Max', n(res.max))],
+    });
   }
   if (r.endsWith('/stock/:stockKey/max') && m === 'PUT') {
-    return { emoji: '✏️', text: `set **${key}** max to ${n(b.max)}`, colour: COLOUR.edit };
+    return D({
+      emoji: '✏️', title: 'Max stock changed', category: 'Stock', tab: 'stock', colour: COLOUR.edit,
+      text: `set **${key}** max to ${n(b.max)}`,
+      fields: [
+        f('Stock key', code(ctx.params.stockKey)), f('New max', n(b.max)), f('Stock now', n(res.stock)),
+        ...(res.stockClamped === true ? [f('Note', 'Stock was above the new max and was lowered to it.', false)] : []),
+      ],
+    });
   }
   if (r.endsWith('/stock/:stockKey/adjust')) {
     const d = typeof b.delta === 'number' ? b.delta : 0;
-    return { emoji: d < 0 ? '📉' : '📈', text: `adjusted **${key}** by ${d > 0 ? '+' : ''}${n(b.delta)}`, colour: COLOUR.edit };
+    const limit = res.clamped === true ? 'Stopped at 0.' : res.capped === true ? 'Stopped at the max.' : '';
+    return D({
+      emoji: d < 0 ? '📉' : '📈', title: 'Stock adjusted', category: 'Stock', tab: 'stock', colour: COLOUR.edit,
+      text: `adjusted **${key}** by ${signed(b.delta)}`,
+      fields: [
+        f('Stock key', code(ctx.params.stockKey)), f('Requested', signed(b.delta)), f('Applied', signed(res.applied)),
+        f('Stock now', typeof res.stock === 'number' ? `${n(res.stock)} / ${n(res.max)}` : '?'),
+        ...(limit ? [f('Note', limit, false)] : []),
+      ],
+    });
   }
   if (r.endsWith('/stock/:stockKey/decrease')) {
-    return { emoji: '📉', text: `decreased **${key}** by ${n(b.amount)}`, colour: COLOUR.edit };
+    return D({
+      emoji: '📉', title: 'Stock decreased', category: 'Stock', tab: 'stock', colour: COLOUR.edit,
+      text: `decreased **${key}** by ${n(b.amount)}`,
+      fields: [f('Stock key', code(ctx.params.stockKey)), f('Requested', n(b.amount)), f('Taken', n(res.decremented)), f('Stock now', n(res.stock))],
+    });
   }
   if (r.endsWith('/stock/:stockKey') && m === 'DELETE') {
-    return { emoji: '🗑️', text: `deleted stock key **${key}**`, colour: COLOUR.danger };
+    return D({
+      emoji: '🗑️', title: 'Stock key deleted', category: 'Stock', tab: 'stock', colour: COLOUR.danger,
+      text: `deleted stock key **${key}**`,
+      fields: [f('Stock key', code(ctx.params.stockKey)), f('Effect', 'Game servers can no longer read or buy it. It can be restored.', false)],
+    });
   }
   if (r.endsWith('/stock/:stockKey/restore')) {
-    return { emoji: '♻️', text: `restored stock key **${key}**`, colour: COLOUR.create };
+    return D({ emoji: '♻️', title: 'Stock key restored', category: 'Stock', tab: 'stock', colour: COLOUR.create, text: `restored stock key **${key}**`, fields: [f('Stock key', code(ctx.params.stockKey))] });
   }
   if (r.endsWith('/stock/:stockKey/purge')) {
-    return { emoji: '☠️', text: `**PURGED** stock key **${key}** — the key and its whole history are gone`, colour: COLOUR.destroy };
+    return D({
+      emoji: '☠️', title: 'Stock key PURGED', category: 'Stock', tab: 'stock', colour: COLOUR.destroy,
+      text: `**PURGED** stock key **${key}** — the key and its whole history are gone`,
+      fields: [f('Stock key', code(ctx.params.stockKey)), f('History rows deleted', n(res.ledgerRowsDeleted)), f('Effect', 'Permanent. This cannot be undone.', false)],
+    });
   }
 
   // ---- serial ----
   if (r.endsWith('/serial') && m === 'POST') {
-    return { emoji: '🔢', text: `created serial **${line(b.serialKey) || '?'}** starting at ${n(b.start)}`, colour: COLOUR.create };
+    return D({
+      emoji: '🔢', title: 'Serial created', category: 'Serials', tab: 'serial', colour: COLOUR.create,
+      text: `created serial **${line(b.serialKey) || '?'}** starting at ${n(b.start)}`,
+      fields: [f('Serial', code(b.serialKey)), f('Starts at', n(b.start)), ...(b.stockKey ? [f('Linked stock', code(b.stockKey))] : [])],
+    });
   }
   if (r.endsWith('/serial/:serialKey') && m === 'PATCH') {
-    return { emoji: '✏️', text: `edited serial **${key}**`, colour: COLOUR.edit };
+    const changed = Object.keys(b).filter((k) => k !== 'actorId').map(code).join(' ');
+    return D({ emoji: '✏️', title: 'Serial edited', category: 'Serials', tab: 'serial', colour: COLOUR.edit, text: `edited serial **${key}**`, fields: [f('Serial', code(ctx.params.serialKey)), f('Changed', changed)] });
   }
   if (r.endsWith('/serial/:serialKey/issue')) {
-    return { emoji: '🎫', text: `issued a serial number from **${key}** by hand`, colour: COLOUR.edit };
+    return D({
+      emoji: '🎫', title: 'Serial number issued by hand', category: 'Serials', tab: 'serial', colour: COLOUR.edit,
+      text: `issued a serial number from **${key}** by hand`,
+      fields: [f('Serial', code(ctx.params.serialKey)), f('Number', typeof res.serial === 'number' ? `#${n(res.serial)}` : '?'), f('Remaining', res.remaining === null ? 'unlimited' : n(res.remaining))],
+    });
   }
   if (r.endsWith('/serial/:serialKey') && m === 'DELETE') {
-    return { emoji: '🗑️', text: `deleted serial **${key}**`, colour: COLOUR.danger };
+    return D({ emoji: '🗑️', title: 'Serial deleted', category: 'Serials', tab: 'serial', colour: COLOUR.danger, text: `deleted serial **${key}**`, fields: [f('Serial', code(ctx.params.serialKey))] });
   }
   if (r.endsWith('/serial/:serialKey/restore')) {
-    return { emoji: '♻️', text: `restored serial **${key}**`, colour: COLOUR.create };
+    return D({ emoji: '♻️', title: 'Serial restored', category: 'Serials', tab: 'serial', colour: COLOUR.create, text: `restored serial **${key}**`, fields: [f('Serial', code(ctx.params.serialKey))] });
   }
   if (r.endsWith('/serial/:serialKey/purge')) {
-    return { emoji: '☠️', text: `**PURGED** serial **${key}** — the issuer and its history are gone`, colour: COLOUR.destroy };
+    return D({
+      emoji: '☠️', title: 'Serial PURGED', category: 'Serials', tab: 'serial', colour: COLOUR.destroy,
+      text: `**PURGED** serial **${key}** — the issuer and its history are gone`,
+      fields: [f('Serial', code(ctx.params.serialKey)), f('Effect', 'Permanent. This cannot be undone.', false)],
+    });
   }
 
-  // ---- api keys ---- (label and scopes only: the key itself lives in the response)
-  if (r.endsWith('/keys') && m === 'POST') {
+  // ---- game api keys ---- (label and scopes only: the key itself lives in the response)
+  if (r.endsWith('/games/:gameId/keys') && m === 'POST') {
     const scopes = Array.isArray(b.scopes) ? (b.scopes as string[]).join(', ') : '';
-    return { emoji: '🔑', text: `created an API key **${line(b.label) || '?'}**${scopes ? ` — ${scopes}` : ''}`, colour: COLOUR.create };
+    return D({
+      emoji: '🔑', title: 'API key created', category: 'API keys', tab: 'keys', colour: COLOUR.create,
+      text: `created an API key **${line(b.label) || '?'}**${scopes ? ` — ${line(scopes)}` : ''}`,
+      fields: [f('Name', line(b.label)), f('Works for', 'This game only'), f('Scopes', list(b.scopes), false)],
+    });
   }
   if (r.endsWith('/keys/:keyId') && m === 'PATCH') {
-    const scopes = Array.isArray(b.scopes) ? ` — scopes now ${(b.scopes as string[]).join(', ')}` : '';
+    const scopes = Array.isArray(b.scopes) ? ` — scopes now ${line((b.scopes as string[]).join(', '))}` : '';
     const label = b.label !== undefined ? ` — renamed to **${line(b.label)}**` : '';
-    return { emoji: '🔑', text: `edited API key \`${line(ctx.params.keyId) || '?'}\`${label}${scopes}`, colour: COLOUR.edit };
+    return D({
+      emoji: '🔑', title: 'API key edited', category: 'API keys', tab: 'keys', colour: COLOUR.edit,
+      text: `edited API key \`${line(ctx.params.keyId) || '?'}\`${label}${scopes}`,
+      fields: [f('Key', code(ctx.params.keyId)), ...(b.label !== undefined ? [f('New name', line(b.label))] : []), ...(Array.isArray(b.scopes) ? [f('Scopes', list(b.scopes), false)] : [])],
+    });
   }
   if (r.endsWith('/keys/:keyId/revoke')) {
-    return { emoji: '🚫', text: `revoked API key \`${line(ctx.params.keyId) || '?'}\``, colour: COLOUR.danger };
+    return D({
+      emoji: '🚫', title: 'API key revoked', category: 'API keys', tab: 'keys', colour: COLOUR.danger,
+      text: `revoked API key \`${line(ctx.params.keyId) || '?'}\``,
+      fields: [f('Key', code(ctx.params.keyId)), f('Effect', 'Servers using it stop working within a minute.', false)],
+    });
+  }
+
+  // ---- groups ----
+  const g = ctx.group;
+  const groupName = g ? `**${line(g.name)}**${g.tag ? ` [${line(g.tag)}]` : ''}` : `\`${line(ctx.params.groupId ?? '?').slice(0, 8)}\``;
+  const groupFields = (): EmbedField[] =>
+    g ? [f('Group', `${line(g.name)}${g.tag ? ` [${line(g.tag)}]` : ''}`), f('Kind', code(g.kind))] : [f('Group', code(ctx.params.groupId))];
+  const player = line(ctx.params.playerId ?? '');
+  if (r.endsWith('/groups') && m === 'POST') {
+    return D({
+      emoji: '🛡️', title: 'Group created', category: 'Groups', tab: 'groups', colour: COLOUR.create,
+      text: `created the ${line(b.kind) || 'group'} **${line(b.name) || '?'}**`,
+      fields: [
+        f('Group', `${line(b.name)}${b.tag ? ` [${line(b.tag)}]` : ''}`), f('Kind', code(b.kind ?? 'default')), f('Leader', code(b.leaderId)),
+        f('Member limit', b.maxMembers ? n(b.maxMembers) : 'none'), ...(typeof res.groupId === 'string' ? [f('Group id', code(res.groupId), false)] : []),
+      ],
+    });
+  }
+  if (r.endsWith('/groups/:groupId') && m === 'PATCH') {
+    const changes = ['name', 'tag', 'maxMembers', 'defaultRoleId'].filter((k) => k in b).map((k) => f(k === 'maxMembers' ? 'Member limit' : k === 'defaultRoleId' ? 'Default role' : k[0]!.toUpperCase() + k.slice(1), line(b[k] === null ? 'none' : b[k])));
+    return D({ emoji: '✏️', title: 'Group edited', category: 'Groups', tab: 'groups', colour: COLOUR.edit, text: `edited ${groupName}`, fields: [...groupFields(), ...changes] });
+  }
+  if (r.endsWith('/groups/:groupId') && m === 'DELETE') {
+    return D({
+      emoji: '💥', title: 'Group disbanded', category: 'Groups', tab: 'groups', colour: COLOUR.danger,
+      text: `disbanded ${groupName}`,
+      fields: [...groupFields(), f('Effect', 'Members, roles, treasury and inventory were deleted.', false)],
+    });
+  }
+  if (r.endsWith('/groups/:groupId/data')) {
+    return D({ emoji: '🧾', title: 'Group data changed', category: 'Groups', tab: 'groups', colour: COLOUR.edit, text: `${m === 'PUT' ? 'replaced' : 'updated'} the data of ${groupName}`, fields: [...groupFields(), f('Keys', list(Object.keys(obj(b.data))), false)] });
+  }
+  if (r.endsWith('/groups/:groupId/members') && m === 'POST') {
+    return D({ emoji: '➕', title: 'Member added to group', category: 'Groups', tab: 'groups', colour: COLOUR.people, text: `added player \`${line(b.playerId)}\` to ${groupName}`, fields: [...groupFields(), f('Player', code(b.playerId)), f('Role', code(res.roleName ?? b.roleId ?? 'default'))] });
+  }
+  if (r.endsWith('/groups/:groupId/members/:playerId') && m === 'DELETE') {
+    return D({ emoji: '➖', title: 'Member removed from group', category: 'Groups', tab: 'groups', colour: COLOUR.danger, text: `removed player \`${player}\` from ${groupName}`, fields: [...groupFields(), f('Player', code(ctx.params.playerId))] });
+  }
+  if (r.endsWith('/groups/:groupId/members/:playerId/role')) {
+    return D({
+      emoji: '🎖️', title: 'Group role changed', category: 'Groups', tab: 'groups', colour: COLOUR.people,
+      text: `set player \`${player}\` to ${code(res.roleName ?? b.roleId)} in ${groupName}`,
+      fields: [...groupFields(), f('Player', code(ctx.params.playerId)), f('Before', code(res.previousRoleId)), f('After', code(res.roleId ?? b.roleId))],
+    });
+  }
+  const step = /\/groups\/:groupId\/members\/:playerId\/(promote|demote)$/.exec(r)?.[1];
+  if (step) {
+    return D({
+      emoji: step === 'promote' ? '⬆️' : '⬇️', title: step === 'promote' ? 'Member promoted' : 'Member demoted', category: 'Groups', tab: 'groups', colour: COLOUR.people,
+      text: `${step}d player \`${player}\` in ${groupName}`,
+      fields: [...groupFields(), f('Player', code(ctx.params.playerId)), f('Before', code(res.previousRoleId)), f('After', code(res.roleName ?? res.roleId))],
+    });
+  }
+  if (r.endsWith('/groups/:groupId/leader')) {
+    return D({
+      emoji: '👑', title: 'Leadership transferred', category: 'Groups', tab: 'groups', colour: COLOUR.people,
+      text: `made player \`${line(b.playerId)}\` the leader of ${groupName}`,
+      fields: [...groupFields(), f('New leader', code(b.playerId)), f('Previous leader', code(res.previousLeaderId))],
+    });
+  }
+  if (r.endsWith('/groups/:groupId/roles') && m === 'POST') {
+    return D({ emoji: '🏷️', title: 'Group role created', category: 'Groups', tab: 'groups', colour: COLOUR.create, text: `created the role **${line(b.name)}** in ${groupName}`, fields: [...groupFields(), f('Role', code(b.roleId)), f('Rank', n(b.rank)), f('Permissions', list(b.permissions), false)] });
+  }
+  if (r.endsWith('/groups/:groupId/roles/:roleId')) {
+    return m === 'DELETE'
+      ? D({ emoji: '🏷️', title: 'Group role deleted', category: 'Groups', tab: 'groups', colour: COLOUR.danger, text: `deleted the role ${code(ctx.params.roleId)} in ${groupName}`, fields: [...groupFields(), f('Role', code(ctx.params.roleId))] })
+      : D({ emoji: '🏷️', title: 'Group role edited', category: 'Groups', tab: 'groups', colour: COLOUR.edit, text: `edited the role ${code(ctx.params.roleId)} in ${groupName}`, fields: [...groupFields(), f('Role', code(ctx.params.roleId)), ...(b.name ? [f('Name', line(b.name))] : []), ...(b.rank !== undefined ? [f('Rank', n(b.rank))] : []), ...(Array.isArray(b.permissions) ? [f('Permissions', list(b.permissions), false)] : [])] });
+  }
+  if (r.endsWith('/groups/:groupId/balances/:currency/adjust')) {
+    const d = typeof b.delta === 'number' ? b.delta : 0;
+    return D({
+      emoji: '💰', title: d < 0 ? 'Treasury withdrawal' : 'Treasury deposit', category: 'Groups', tab: 'groups', colour: COLOUR.economy,
+      text: `${d < 0 ? 'took' : 'added'} ${n(Math.abs(d))} ${line(ctx.params.currency)} ${d < 0 ? 'from' : 'to'} ${groupName}`,
+      fields: [...groupFields(), f('Currency', code(ctx.params.currency)), f('Change', signed(b.delta)), f('Balance now', n(res.balance))],
+    });
+  }
+  if (r.endsWith('/groups/:groupId/inventory/:itemKey/adjust')) {
+    const d = typeof b.delta === 'number' ? b.delta : 0;
+    return D({
+      emoji: '🎒', title: d < 0 ? 'Item taken from group' : 'Item added to group', category: 'Groups', tab: 'groups', colour: COLOUR.economy,
+      text: `${d < 0 ? 'took' : 'added'} ${n(Math.abs(d))}× \`${line(ctx.params.itemKey)}\` ${d < 0 ? 'from' : 'to'} ${groupName}`,
+      fields: [...groupFields(), f('Item', code(ctx.params.itemKey)), f('Change', signed(b.delta)), f('Quantity now', n(res.quantity))],
+    });
+  }
+
+  // ---- RAP ----
+  if (r.endsWith('/rap/batch')) return null; // a read that happens to be a POST
+  if (r.endsWith('/rap/:itemKey/sales') && m === 'POST') {
+    const before = typeof res.rapBefore === 'number' ? res.rapBefore : null;
+    const after = typeof res.rap === 'number' ? res.rap : null;
+    const move = before !== null && after !== null && before > 0 ? ` (${after >= before ? '▲' : '▼'} ${Math.abs(((after - before) / before) * 100).toFixed(1)}%)` : '';
+    return D({
+      emoji: '💹', title: 'Sale recorded', category: 'RAP', tab: 'rap', colour: COLOUR.economy,
+      text: `recorded a sale of \`${line(ctx.params.itemKey)}\` at ${n(b.price)}`,
+      fields: [
+        f('Item', code(ctx.params.itemKey)), f('Unit price', n(b.price)), f('Quantity', n(b.quantity ?? 1)),
+        f('RAP before', before === null ? 'none' : n(before)), f('RAP after', after === null ? '?' : `${n(after)}${move}`),
+      ],
+    });
+  }
+  if (r.endsWith('/rap/:itemKey/set')) {
+    return D({
+      emoji: '🛠️', title: 'RAP set by hand', category: 'RAP', tab: 'rap', colour: COLOUR.danger,
+      text: `set the RAP of \`${line(ctx.params.itemKey)}\` to ${n(b.rap)}`,
+      fields: [f('Item', code(ctx.params.itemKey)), f('New RAP', n(b.rap)), f('Note', 'A manual correction. Sales history is unchanged.', false)],
+    });
   }
 
   // ---- funnels ----
   // The funnel name is in its own param, so `key` (stockKey ?? serialKey) is empty here.
   if (r.endsWith('/funnels/:funnelName') && m === 'DELETE') {
-    return {
-      emoji: '🗑️',
-      // Said explicitly because it is not what deleting a stock key does: the game's ingest starts
-      // DROPPING events, so silence in the analytics would otherwise look like the game broke.
-      text: `deleted funnel **${funnel}** — the game's events are now dropped`,
-      colour: COLOUR.danger,
-    };
+    // Said explicitly because it is not what deleting a stock key does: the game's ingest starts
+    // DROPPING events, so silence in the analytics would otherwise look like the game broke.
+    return D({ emoji: '🗑️', title: 'Funnel deleted', category: 'Funnels', tab: 'funnels', colour: COLOUR.danger, text: `deleted funnel **${funnel}** — the game's events are now dropped`, fields: [f('Funnel', code(ctx.params.funnelName))] });
   }
   if (r.endsWith('/funnels/:funnelName/restore')) {
-    return { emoji: '♻️', text: `restored funnel **${funnel}**`, colour: COLOUR.create };
+    return D({ emoji: '♻️', title: 'Funnel restored', category: 'Funnels', tab: 'funnels', colour: COLOUR.create, text: `restored funnel **${funnel}**`, fields: [f('Funnel', code(ctx.params.funnelName))] });
   }
   if (r.endsWith('/funnels/:funnelName/purge')) {
-    return {
-      emoji: '☠️',
-      text: `**PURGED** funnel **${funnel}** — every event and run is gone`,
-      colour: COLOUR.destroy,
-    };
+    return D({ emoji: '☠️', title: 'Funnel PURGED', category: 'Funnels', tab: 'funnels', colour: COLOUR.destroy, text: `**PURGED** funnel **${funnel}** — every event and run is gone`, fields: [f('Funnel', code(ctx.params.funnelName)), f('Effect', 'Permanent. This cannot be undone.', false)] });
   }
   if (r.endsWith('/funnels/:funnelName') && m === 'PATCH') {
-    return { emoji: '✏️', text: `renamed funnel **${funnel}** to "${line(b.displayName) || '—'}"`, colour: COLOUR.edit };
+    return D({ emoji: '✏️', title: 'Funnel renamed', category: 'Funnels', tab: 'funnels', colour: COLOUR.edit, text: `renamed funnel **${funnel}** to "${line(b.displayName) || '—'}"`, fields: [f('Funnel', code(ctx.params.funnelName)), f('Display name', line(b.displayName))] });
   }
 
   // ---- game ----
   if (r.endsWith('/games/:gameId') && m === 'DELETE') {
-    return { emoji: '🗑️', text: `deleted this game — its API keys stop working`, colour: COLOUR.danger };
+    return D({ emoji: '🗑️', title: 'Game deleted', category: 'Game', colour: COLOUR.danger, text: `deleted this game — its API keys stop working`, fields: [f('Keys disabled', n(res.keysDisabled)), f('Effect', 'Game servers are refused. It can be restored.', false)] });
   }
   if (r.endsWith('/games/:gameId/restore')) {
-    return { emoji: '♻️', text: `restored this game`, colour: COLOUR.create };
+    return D({ emoji: '♻️', title: 'Game restored', category: 'Game', colour: COLOUR.create, text: `restored this game` });
+  }
+  if (r.endsWith('/webhook/test')) {
+    return D({ emoji: '🔔', title: 'Webhook test', category: 'Discord log', tab: 'webhook', colour: COLOUR.edit, text: 'sent a test message — the webhook is connected' });
   }
   if (r.endsWith('/webhook')) {
     return m === 'DELETE'
-      ? { emoji: '🔕', text: `removed this webhook — no further actions will be logged here`, colour: COLOUR.danger }
-      : { emoji: '🔔', text: `updated this webhook`, colour: COLOUR.edit };
+      ? D({ emoji: '🔕', title: 'Webhook removed', category: 'Discord log', tab: 'webhook', colour: COLOUR.danger, text: `removed this webhook — no further actions will be logged here` })
+      : D({ emoji: '🔔', title: 'Webhook updated', category: 'Discord log', tab: 'webhook', colour: COLOUR.edit, text: `updated this webhook`, fields: [f('Enabled', b.enabled === false ? 'no' : 'yes')] });
   }
 
   // ---- config ----
@@ -280,29 +486,72 @@ export function describeAction(ctx: ActionContext): Described | null {
   // sized PATCH would bury the publish that matters.
   if (r.endsWith('/config/draft')) return null;
   if (r.endsWith('/config/publish')) {
-    return { emoji: '⚙️', text: `published a new config version${b.message ? `: ${line(b.message)}` : ''}`, colour: COLOUR.edit };
+    return D({
+      emoji: '⚙️', title: 'Config published', category: 'Config', tab: 'config', colour: COLOUR.edit,
+      text: `published a new config version${b.message ? `: ${line(b.message)}` : ''}`,
+      fields: [...(typeof res.version === 'number' ? [f('Version', `v${n(res.version)}`)] : []), f('Message', line(b.message) || '—', false), f('Effect', 'Live servers pick it up within seconds.', false)],
+    });
   }
   if (r.endsWith('/config/revisions/:version/restore')) {
-    return { emoji: '⏪', text: `staged config version ${line(ctx.params.version)} to restore (not live until published)`, colour: COLOUR.edit };
+    return D({ emoji: '⏪', title: 'Config version staged', category: 'Config', tab: 'config', colour: COLOUR.edit, text: `staged config version ${line(ctx.params.version)} to restore (not live until published)`, fields: [f('Version', `v${line(ctx.params.version)}`)] });
   }
 
   // ---- roblox ----
   // The PUT body carries an Open Cloud API key with publish rights on a real experience. These
-  // cases exist to say so out loud: describe the ACT, never the body. The fallback below is
-  // safe for the same reason — it only ever emits the method and the route pattern.
+  // cases exist to say so out loud: describe the ACT, never the body.
   if (r.endsWith('/roblox')) {
     return m === 'DELETE'
-      ? { emoji: '🔌', text: `disconnected this game from Roblox`, colour: COLOUR.danger }
-      : { emoji: '🔌', text: `updated the Roblox connection`, colour: COLOUR.edit };
+      ? D({ emoji: '🔌', title: 'Roblox disconnected', category: 'Roblox', tab: 'roblox', colour: COLOUR.danger, text: `disconnected this game from Roblox` })
+      : D({ emoji: '🔌', title: 'Roblox connection updated', category: 'Roblox', tab: 'roblox', colour: COLOUR.edit, text: `updated the Roblox connection`, fields: [f('Universe', code(b.universeId))] });
   }
   if (r.endsWith('/roblox/publish')) {
-    // The message is the operator's own text, headed for a game chat — not a secret. But it is
-    // free-form (no upstream charset regex), so it goes through line(): a `panel:write` holder
-    // must not be able to smuggle newlines/markdown and forge extra log lines as someone else.
-    return { emoji: '📣', text: `published to Roblox topic **${line(b.topic)}**: ${line(b.message)}`, colour: COLOUR.edit };
+    // Free-form operator text headed for a game chat: through line(), so it can't forge lines.
+    return D({
+      emoji: '📣', title: 'Message sent to live servers', category: 'Roblox', tab: 'roblox', colour: COLOUR.edit,
+      text: `published to Roblox topic **${line(b.topic)}**: ${line(b.message)}`,
+      fields: [f('Topic', code(b.topic)), f('Message', line(b.message, 900), false)],
+    });
   }
 
-  return { emoji: '•', text: `${m} ${r.replace('/v1/panel', '')}`, colour: COLOUR.edit };
+  // ---- project administration (sent to every webhook in the project) ----
+  if (r.includes('/admin/projects/:projectId')) {
+    if (r.endsWith('/members') && m === 'POST') {
+      return D({ emoji: '👤', title: 'Person added to project', category: 'Access', colour: COLOUR.people, text: `added **${line(b.email ?? res.email)}** to the project`, fields: [f('Person', line(b.email ?? res.email)), f('Role', code(res.roleName ?? b.roleId))] });
+    }
+    if (r.endsWith('/members/:userId') && m === 'PATCH') {
+      return D({ emoji: '🎖️', title: 'Project role changed', category: 'Access', colour: COLOUR.people, text: `changed the role of **${line(res.email) || 'a member'}** to ${code(res.roleName ?? b.roleId)}`, fields: [f('Person', line(res.email) || code(ctx.params.userId)), f('New role', code(res.roleName ?? b.roleId))] });
+    }
+    if (r.endsWith('/members/:userId') && m === 'DELETE') {
+      return D({ emoji: '🚪', title: 'Person removed from project', category: 'Access', colour: COLOUR.danger, text: `removed a person from the project`, fields: [f('User id', code(ctx.params.userId))] });
+    }
+    if (r.endsWith('/api-keys') && m === 'POST') {
+      return D({ emoji: '🔑', title: 'Project API key created', category: 'API keys', colour: COLOUR.create, text: `created the project key **${line(b.name)}**`, fields: [f('Name', line(b.name)), f('Works for', 'Every game in the project'), f('Permissions', list(b.permissions), false)] });
+    }
+    if (r.endsWith('/api-keys/:keyId') && m === 'DELETE') {
+      return D({ emoji: '🚫', title: 'Project API key revoked', category: 'API keys', colour: COLOUR.danger, text: `revoked the project key ${code(ctx.params.keyId)}`, fields: [f('Key', code(ctx.params.keyId)), f('Effect', 'Servers using it stop working within a minute.', false)] });
+    }
+    if (r.endsWith('/roles') && m === 'POST') {
+      return D({ emoji: '🏷️', title: 'Project role created', category: 'Access', colour: COLOUR.create, text: `created the role **${line(b.name)}**`, fields: [f('Role', line(b.name)), f('Permissions', list(b.permissions, 30), false)] });
+    }
+    if (r.endsWith('/roles/:roleId')) {
+      return m === 'DELETE'
+        ? D({ emoji: '🏷️', title: 'Project role deleted', category: 'Access', colour: COLOUR.danger, text: `deleted a project role`, fields: [f('Role', code(ctx.params.roleId))] })
+        : D({ emoji: '🏷️', title: 'Project role edited', category: 'Access', colour: COLOUR.edit, text: `edited the role **${line(b.name ?? res.name) || '?'}**`, fields: [f('Role', line(b.name ?? res.name) || code(ctx.params.roleId)), ...(Array.isArray(b.permissions) ? [f('Permissions', list(b.permissions, 30), false)] : [])] });
+    }
+    if (r.endsWith('/admin/projects/:projectId') && m === 'PATCH') {
+      return D({
+        emoji: b.status === 'disabled' ? '⛔' : '✏️', title: b.status === 'disabled' ? 'Project disabled' : b.status === 'active' ? 'Project enabled' : 'Project renamed', category: 'Project',
+        colour: b.status === 'disabled' ? COLOUR.danger : COLOUR.edit,
+        text: b.status === 'disabled' ? 'disabled the project — every game in it stops answering servers' : b.status === 'active' ? 'enabled the project' : `renamed the project to **${line(b.name)}**`,
+        fields: b.name ? [f('Name', line(b.name))] : [],
+      });
+    }
+    if (r.endsWith('/games') && m === 'POST') {
+      return D({ emoji: '🎮', title: 'Game added to project', category: 'Project', colour: COLOUR.create, text: `added the game **${line(b.name ?? b.gameId)}**`, fields: [f('Game id', code(b.gameId))] });
+    }
+  }
+
+  return D({ emoji: '•', title: 'Panel action', category: 'Other', colour: COLOUR.info, text: `${m} ${r.replace('/v1/panel', '')}` });
 }
 
 // ---------------------------------------------------------------- delivery
@@ -311,29 +560,84 @@ export interface WebhookRow {
   gameId: string;
   url: string;
   enabled: boolean;
+  gameName?: string;
+  projectId?: string;
+  projectName?: string;
 }
+
+const HOOK_SELECT = `SELECT w.game_id, w.url, w.enabled, g.name AS game_name, g.project_id, p.name AS project_name
+  FROM game_webhook w JOIN game g ON g.game_id = w.game_id JOIN project p ON p.project_id = g.project_id`;
+
+const toRow = (row: Record<string, unknown>): WebhookRow => ({
+  gameId: row.game_id as string,
+  url: row.url as string,
+  enabled: row.enabled as boolean,
+  gameName: row.game_name as string,
+  projectId: row.project_id as string,
+  projectName: row.project_name as string,
+});
 
 /** Look up a game's webhook. Returns null when there is none or it is switched off. */
 export async function findWebhook(pg: Pool, gameId: string): Promise<WebhookRow | null> {
-  const r = await pg.query(`SELECT game_id, url, enabled FROM game_webhook WHERE game_id = $1 AND enabled`, [gameId]);
-  const row = r.rows[0];
-  return row ? { gameId: row.game_id, url: row.url, enabled: row.enabled } : null;
+  const r = await pg.query(`${HOOK_SELECT} WHERE w.game_id = $1 AND w.enabled`, [gameId]);
+  return r.rows[0] ? toRow(r.rows[0]) : null;
 }
 
 /**
- * POST one message. Fire-and-forget by contract: this never throws to the caller and never
- * delays the response — the action already happened, and Discord being down is not the
- * operator's problem. The outcome is recorded on the row so the panel can show a dead webhook
- * rather than leaving you to wonder.
+ * The webhooks of every live game in a project, one per distinct URL: project-wide events
+ * (people, roles, project keys) go to each channel once, even when several games share it.
  */
-export async function deliver(
-  pg: Pool,
-  log: FastifyBaseLogger,
-  row: WebhookRow,
-  content: { username: string; role: string; gameId: string; action: Described; ip: string },
-): Promise<void> {
-  const { action } = content;
-  const payload = {
+export async function findProjectWebhooks(pg: Pool, projectId: string): Promise<WebhookRow[]> {
+  const r = await pg.query(
+    `SELECT DISTINCT ON (w.url) w.game_id, w.url, w.enabled, g.name AS game_name, g.project_id, p.name AS project_name
+       FROM game_webhook w JOIN game g ON g.game_id = w.game_id JOIN project p ON p.project_id = g.project_id
+      WHERE g.project_id = $1 AND w.enabled AND g.deleted_at IS NULL
+      ORDER BY w.url, g.game_id`,
+    [projectId],
+  );
+  return r.rows.map(toRow);
+}
+
+export interface DeliveryContent {
+  username: string;
+  role: string;
+  gameId: string;
+  action: Described;
+  ip: string;
+  requestId?: string;
+  /** PANEL_ORIGIN, for the "open in panel" link. */
+  panelOrigin?: string;
+  /** Project-wide event: the embed names the project, not one game. */
+  projectWide?: boolean;
+}
+
+const ROLE_LABEL: Record<string, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
+const cap = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** The Discord message for one action. Exported for tests: what reaches the channel is decided here. */
+export function buildPayload(row: WebhookRow, c: DeliveryContent) {
+  const a = c.action;
+  const who = line(c.username, 120);
+  const game = row.gameName ? `${line(row.gameName, 100)}\n\`${line(c.gameId, 64)}\`` : `\`${line(c.gameId, 64)}\``;
+  const project = row.projectName ? line(row.projectName, 100) : null;
+  const where: EmbedField[] = c.projectWide
+    ? [{ name: 'Project', value: project ?? '—', inline: true }]
+    : [{ name: 'Game', value: game, inline: true }, ...(project ? [{ name: 'Project', value: project, inline: true }] : [])];
+  // Who did it is the embed's author line, so it is not repeated as a field.
+  const fields = [...a.fields, ...where]
+    .slice(0, 25)
+    .map((x) => ({ name: cap(x.name, 256), value: cap(x.value || '—', 1024), inline: x.inline ?? true }));
+
+  const base = c.panelOrigin?.replace(/\/+$/, '');
+  const link = base
+    ? c.projectWide && row.projectId
+      ? `${base}/panel/projects/${encodeURIComponent(row.projectId)}`
+      : `${base}/panel/games/${encodeURIComponent(c.gameId)}${a.tab ? `/${a.tab}` : ''}`
+    : undefined;
+
+  const footer = ['GameApi', a.category, c.requestId ? `req ${c.requestId.slice(0, 8)}` : null, c.ip ? `IP ${c.ip}` : null].filter(Boolean).join(' • ');
+
+  return {
     username: 'GameApi',
     // Nothing this bot posts may ping anybody. Names in these messages are attacker-influenceable
     // — a funnel name comes from the game, so whoever holds a funnel:write key chooses it — and
@@ -342,17 +646,27 @@ export async function deliver(
     allowed_mentions: { parse: [] as string[] },
     embeds: [
       {
-        color: action.colour,
-        description: `${action.emoji}  **${content.username}** ${action.text}`,
-        fields: [
-          { name: 'Game', value: `\`${content.gameId}\``, inline: true },
-          { name: 'By', value: `${content.username} (${content.role})`, inline: true },
-        ],
+        color: a.colour,
+        author: { name: cap(`${c.username} • ${ROLE_LABEL[c.role] ?? c.role}`, 256) },
+        title: cap(`${a.emoji}  ${a.title}`, 256),
+        ...(link ? { url: link } : {}),
+        description: cap(`**${who}** ${a.text}`, 4096),
+        fields,
         timestamp: new Date().toISOString(),
-        footer: { text: content.ip },
+        footer: { text: cap(footer, 2048) },
       },
     ],
   };
+}
+
+/**
+ * POST one message. Fire-and-forget by contract: this never throws to the caller and never
+ * delays the response — the action already happened, and Discord being down is not the
+ * operator's problem. The outcome is recorded on the row so the panel can show a dead webhook
+ * rather than leaving you to wonder.
+ */
+export async function deliver(pg: Pool, log: FastifyBaseLogger, row: WebhookRow, content: DeliveryContent): Promise<void> {
+  const payload = buildPayload(row, content);
 
   let status = 0;
   let error: string | null = null;
@@ -382,14 +696,14 @@ export async function deliver(
     error = err instanceof Error ? err.message.slice(0, 200) : 'delivery failed';
   }
 
-  if (error) log.warn({ gameId: content.gameId, status, error }, 'webhook delivery failed');
+  if (error) log.warn({ gameId: row.gameId, status, error }, 'webhook delivery failed');
   await pg
     .query(
       `UPDATE game_webhook SET
          last_status = $2, last_error = $3, last_attempt_at = now(),
          last_ok_at = CASE WHEN $3::text IS NULL THEN now() ELSE last_ok_at END
        WHERE game_id = $1`,
-      [content.gameId, status || null, error],
+      [row.gameId, status || null, error],
     )
     .catch(() => {
       /* health bookkeeping must not become the thing that breaks */

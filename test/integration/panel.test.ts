@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import { call, DB_URL, idem, ROOT_KEY, setup } from './helpers';
 
@@ -249,4 +249,43 @@ describe.skipIf(!DB_URL)('admin panel', () => {
     const r = await app.inject({ method: 'GET', url: '/docs/catalog.json' });
     if (r.statusCode === 200) expect(r.body).not.toContain('/v1/panel');
   });
+
+  it('posts a detailed Discord embed for a panel action, with the result and no secrets', async () => {
+    // A public IP literal, so the safety check needs no DNS. fetch is stubbed: nothing leaves.
+    await app.pg.query(
+      `INSERT INTO game_webhook (game_id, url, enabled, created_by) VALUES ('g1', 'https://93.184.216.34/hook', true, 'test')
+       ON CONFLICT (game_id) DO UPDATE SET url = EXCLUDED.url, enabled = true`,
+    );
+    const sent: { url: string; body: Record<string, unknown> }[] = [];
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      sent.push({ url: String(url), body: JSON.parse(String((init as RequestInit).body)) });
+      return new Response(null, { status: 204 });
+    });
+    try {
+      await panel('POST', '/games/g1/stock', { cookie: ownerCookie, idem: idem(), body: { stockKey: 'hook-item', stock: 10, max: 20 } });
+      const adj = await panel('POST', '/games/g1/stock/hook-item/adjust', { cookie: ownerCookie, idem: idem(), body: { delta: -4 } });
+      expect(adj.status).toBe(200);
+      const key = await panel('POST', '/games/g1/keys', { cookie: ownerCookie, body: { label: 'hook key', scopes: ['stock:read'] } });
+      expect(key.status).toBeLessThan(300);
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(3), { timeout: 3000 });
+
+      type Embed = { title: string; description: string; fields: { name: string; value: string }[]; author: { name: string } };
+      const embeds = sent.map((x) => (x.body.embeds as Embed[])[0]!);
+      const adjust = embeds.find((e) => e.title.includes('Stock adjusted'))!;
+      expect(adjust.fields.find((x) => x.name === 'Stock now')!.value).toBe('6 / 20');
+      expect(adjust.fields.find((x) => x.name === 'Game')!.value).toContain('g1');
+      expect(adjust.fields.some((x) => x.name === 'Project')).toBe(true);
+      expect(adjust.author.name).toContain('Owner');
+      // The key-creation response holds the full key: it must never reach the channel.
+      const full = (key.body.data as { fullKey: string }).fullKey;
+      expect(full).toMatch(/^gk_/);
+      expect(JSON.stringify(sent)).not.toContain(full);
+      expect(embeds.some((e) => e.title.includes('API key created'))).toBe(true);
+      expect(sent.every((x) => (x.body.allowed_mentions as { parse: string[] }).parse.length === 0)).toBe(true);
+    } finally {
+      spy.mockRestore();
+      await app.pg.query(`DELETE FROM game_webhook WHERE game_id = 'g1'`);
+    }
+  });
 });
+

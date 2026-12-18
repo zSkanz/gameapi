@@ -5,7 +5,7 @@ import { ok } from '../../core/http/envelope';
 
 import { Errors } from '../../core/errors/app-error';
 import { GameParams, parseBody } from './panel.schemas';
-import { assertSafeWebhookUrl, deliver, describeAction, findWebhook, maskWebhookUrl } from './webhook';
+import { assertSafeWebhookUrl, deliver, describeAction, findProjectWebhooks, findWebhook, maskWebhookUrl, type WebhookRow } from './webhook';
 
 const SetWebhookBody = z
   .object({ url: z.string().min(1).max(500), enabled: z.boolean().default(true) })
@@ -78,8 +78,10 @@ export function registerPanelWebhookRoutes(app: FastifyInstance): void {
       username: req.panel!.username,
       role: req.panel!.role,
       gameId,
-      action: { emoji: '🔔', text: 'sent a test message — the webhook is connected', colour: 0x5865f2 },
+      action: describeAction({ method: 'POST', routeUrl: req.routeOptions.url ?? '/webhook/test', params: {}, body: {} })!,
       ip: req.ip,
+      requestId: req.id,
+      panelOrigin: app.config.env.PANEL_ORIGIN,
     });
 
     const r = await app.pg.query(`SELECT ${COLS} FROM game_webhook WHERE game_id = $1`, [gameId]);
@@ -90,14 +92,27 @@ export function registerPanelWebhookRoutes(app: FastifyInstance): void {
   });
 }
 
+/** Response bodies kept for the notifier, keyed by request. A WeakMap: nothing to clean up. */
+const responses = new WeakMap<object, string>();
+const MAX_RESULT_BYTES = 64 * 1024;
+
 /**
  * Fire the webhook for panel mutations. One hook on the /v1/panel scope, so a new route is
  * logged the day it ships instead of the day someone remembers to add a call.
  *
  * Placed in onResponse: the status code is known, the response is already on its way to the
- * browser, and nothing here can delay or fail the action it describes.
+ * browser, and nothing here can delay or fail the action it describes. The response body is
+ * kept (onSend) only so describeAction can show results such as the stock after an adjust; it
+ * reads named, non-secret fields from it for specific routes and nothing else.
  */
 export function registerWebhookNotifier(scope: FastifyInstance): void {
+  scope.addHook('onSend', async (req, _reply, payload) => {
+    if (req.panel && req.method !== 'GET' && req.method !== 'HEAD' && typeof payload === 'string' && payload.length <= MAX_RESULT_BYTES) {
+      responses.set(req, payload);
+    }
+    return payload;
+  });
+
   scope.addHook('onResponse', async (req, reply) => {
     // Only human actions. `req.panel` is set by the cookie branch of the auth hook and nothing
     // else — this is exactly the "not the API, just what a person did" filter.
@@ -107,32 +122,60 @@ export function registerWebhookNotifier(scope: FastifyInstance): void {
     const routeUrl = req.routeOptions.url ?? '';
     // Their bodies hold passwords, and they are not game-scoped anyway.
     if (routeUrl.includes('/auth/')) return;
+    if (routeUrl.endsWith('/webhook/test')) return; // the test route sends its own message
 
-    const gameId = (req.params as { gameId?: string } | undefined)?.gameId;
-    if (!gameId) return; // account admin is not a per-game event
+    const params = (req.params ?? {}) as Record<string, string | undefined>;
+    const gameId = params.gameId;
+    // Project administration goes to every webhook in the project; account admin goes nowhere.
+    const projectId = !gameId && routeUrl.includes('/admin/projects/:projectId') ? params.projectId : undefined;
+    if (!gameId && !projectId) return;
+
+    const raw = responses.get(req);
+    responses.delete(req);
 
     // Deliberately not awaited: onResponse still holds the request alive, and a slow Discord
     // must not pin a connection. Errors are handled inside deliver().
     void (async () => {
       try {
-        const hook = await findWebhook(scope.pg, gameId);
-        if (!hook) return;
-        const action = describeAction({
-          method: req.method,
-          routeUrl,
-          params: (req.params ?? {}) as Record<string, string | undefined>,
-          body: req.body,
-        });
+        const hooks: WebhookRow[] = gameId
+          ? [await findWebhook(scope.pg, gameId)].filter((h): h is WebhookRow => h !== null)
+          : await findProjectWebhooks(scope.pg, projectId!);
+        if (hooks.length === 0) return;
+
+        let result: Record<string, unknown> | undefined;
+        try {
+          const parsed = raw ? (JSON.parse(raw) as { data?: unknown }) : undefined;
+          if (parsed?.data && typeof parsed.data === 'object') result = parsed.data as Record<string, unknown>;
+        } catch {
+          result = undefined;
+        }
+
+        let group: { name: string; kind: string; tag: string | null } | null = null;
+        if (gameId && params.groupId) {
+          const g = await scope.pg.query(`SELECT name, kind, tag FROM player_group WHERE game_id = $1 AND group_id = $2`, [gameId, params.groupId]).catch(() => null);
+          group = g?.rows[0] ?? null;
+        }
+        if (projectId && params.userId && routeUrl.includes('/members/') && !result?.email) {
+          const u = await scope.pg.query(`SELECT email FROM app_user WHERE user_id = $1`, [params.userId]).catch(() => null);
+          if (u?.rows[0]) result = { ...(result ?? {}), email: u.rows[0].email };
+        }
+
+        const action = describeAction({ method: req.method, routeUrl, params, body: req.body, result, group });
         if (!action) return;
-        await deliver(scope.pg, scope.log, hook, {
-          username: req.panel!.username,
-          role: req.panel!.role,
-          gameId,
-          action,
-          ip: req.ip,
-        });
+        for (const hook of hooks) {
+          await deliver(scope.pg, scope.log, hook, {
+            username: req.panel!.username,
+            role: req.panel!.role,
+            gameId: hook.gameId,
+            action,
+            ip: req.ip,
+            requestId: req.id,
+            panelOrigin: scope.config.env.PANEL_ORIGIN,
+            projectWide: !gameId,
+          });
+        }
       } catch (err) {
-        scope.log.warn({ err, gameId }, 'webhook notify failed');
+        scope.log.warn({ err, gameId, projectId }, 'webhook notify failed');
       }
     })();
   });
