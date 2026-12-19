@@ -698,6 +698,9 @@ export type Scope =
   | 'groups:write'
   | 'rap:read'
   | 'rap:write'
+  | 'images:read'
+  | 'images:write'
+  | 'scripts:run'
   | 'funnel:read'
   | 'funnel:write'
   | 'config:read'
@@ -918,6 +921,9 @@ export const ALL_SCOPES: Scope[] = [
   'groups:write',
   'rap:read',
   'rap:write',
+  'images:read',
+  'images:write',
+  'scripts:run',
   'funnel:read',
   'funnel:write',
   'config:read',
