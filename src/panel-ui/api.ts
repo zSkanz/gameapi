@@ -503,6 +503,8 @@ export interface DiscordBot {
   access: DiscordAccess;
   cooldownSeconds: number;
   perMinute: number;
+  language: DiscordLanguage;
+  imageHelp: string | null;
   interactions: number;
   lastInteractionAt: string | null;
   lastError: string | null;
@@ -524,7 +526,10 @@ export interface DiscordBotInput {
   access?: DiscordAccess;
   cooldownSeconds?: number;
   perMinute?: number;
+  language?: DiscordLanguage;
+  imageHelp?: string | null;
 }
+export type DiscordLanguage = 'auto' | 'en' | 'pt-BR' | 'es-ES';
 /** Per command name, or "*" for all: Discord role and channel ids; empty = everyone / everywhere. */
 export type DiscordAccess = Record<string, { roles: string[]; channels: string[] }>;
 

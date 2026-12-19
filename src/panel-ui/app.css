@@ -2554,3 +2554,45 @@ dialog:focus-visible {
 .discord-perms .check {
   white-space: normal;
 }
+
+/* Discord /image answer preview */
+.discord-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #313338;
+  color: #dbdee1;
+  font-size: 13px;
+  max-width: 520px;
+}
+.discord-preview .hint { color: #b5bac1; }
+.discord-embed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-left: 4px solid #2ecc71;
+  border-radius: 4px;
+  background: #2b2d31;
+}
+.discord-embed b { color: #f2f3f5; }
+.discord-embed-label { font-weight: 600; color: #f2f3f5; margin-top: 8px; }
+.discord-embed-code {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  padding: 6px 10px;
+  margin: 2px 0;
+  border: 1px solid #1e1f22;
+  border-radius: 4px;
+  background: #1e1f22;
+}
+.discord-button {
+  align-self: flex-start;
+  padding: 5px 14px;
+  border-radius: 4px;
+  background: #4e5058;
+  color: #fff;
+  font-weight: 500;
+}

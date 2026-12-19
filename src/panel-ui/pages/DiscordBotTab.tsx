@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Bot, Plus, RefreshCw, Save, Trash2, Unlink } from 'lucide-react';
-import { discordApi, errorMessage, scriptsApi, type DiscordAccess, type DiscordBot, type DiscordCommand, type DiscordOptionType } from '../api';
+import { discordApi, errorMessage, scriptsApi, type DiscordAccess, type DiscordBot, type DiscordCommand, type DiscordLanguage, type DiscordOptionType } from '../api';
 import { useAsync } from '../useAsync';
 import { Alert, CollapsibleCard, ConfirmModal, CopyButton, ErrorState, IconBtn, LoadingState, num, relTime, useToast } from '../ui';
 import type { GameContext } from './GameDetail';
@@ -27,6 +27,12 @@ const BUILTINS: { key: 'image' | 'leaderboard' | 'rap'; usage: string; what: str
   { key: 'image', usage: '/image file:<picture> label:<name>', what: 'Turns the picture into a code for the game.' },
   { key: 'leaderboard', usage: '/leaderboard by:data.power kind:guild top:10', what: 'Top groups by members, a balance, an item or any number in their data.' },
   { key: 'rap', usage: '/rap item:dragon-sword', what: 'RAP, last price and sales of an item.' },
+];
+const LANGUAGES: [DiscordLanguage, string][] = [
+  ['auto', 'Automatic: each person\'s Discord language'],
+  ['en', 'English'],
+  ['pt-BR', 'Português (Brasil)'],
+  ['es-ES', 'Español'],
 ];
 const OPTION_TYPES: DiscordOptionType[] = ['string', 'integer', 'number', 'boolean', 'user', 'attachment'];
 const NAME_RE = /^[-_a-z0-9]{1,32}$/;
@@ -57,7 +63,8 @@ function Guide({ url, linked }: { url: string; linked: boolean }) {
     <CollapsibleCard title="How to link a bot" subtitle="About 5 minutes, once per game. Every game has its own bot." defaultOpen={!linked} icon={<Bot size={16} />}>
       <ol className="guide-steps">
         <li>
-          Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord Developer Portal</a> and click <b>New Application</b>. The name is the bot&apos;s name.
+          Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord Developer Portal</a> and click <b>New Application</b>. The application&apos;s
+          name and icon are what players see as the bot&apos;s name and picture; change them there any time (<b>General Information</b> and <b>Bot</b>).
         </li>
         <li>
           In <b>General Information</b>, copy the <b>Application ID</b> and the <b>Public Key</b> into the form below.
@@ -98,6 +105,35 @@ const idsOk = (text: string) => ids(text).every((x) => /^\d{15,25}$/.test(x));
 const toRows = (a: DiscordAccess | undefined): RuleRow[] =>
   Object.entries(a ?? {}).map(([command, r]) => ({ command, roles: r.roles.join(', '), channels: r.channels.join(', ') }));
 
+/** What /image answers look like, so admins see the message before players do. */
+const PREVIEW: Record<Exclude<DiscordLanguage, 'auto'>, { title: string; code: string; how: string; s1: string; s2: string; s3: string; exp: string; size: string; copy: string; in1h: string }> = {
+  en: { title: '🖼️ Your image code is ready', code: 'Your code', how: 'How to use it', s1: 'Open the game.', s2: 'Find where the game asks for an image code.', s3: 'Type the code above and confirm.', exp: '⏰ Expires', size: '📐 Size', copy: 'Copy code', in1h: 'in 1 hour' },
+  'pt-BR': { title: '🖼️ Seu código de imagem está pronto', code: 'Seu código', how: 'Como usar', s1: 'Abra o jogo.', s2: 'Vá até onde o jogo pede um código de imagem.', s3: 'Digite o código acima e confirme.', exp: '⏰ Expira', size: '📐 Tamanho', copy: 'Copiar código', in1h: 'em 1 hora' },
+  'es-ES': { title: '🖼️ Tu código de imagen está listo', code: 'Tu código', how: 'Cómo usarlo', s1: 'Abre el juego.', s2: 'Ve a donde el juego pide un código de imagen.', s3: 'Escribe el código de arriba y confirma.', exp: '⏰ Caduca', size: '📐 Tamaño', copy: 'Copiar código', in1h: 'dentro de 1 hora' },
+};
+function ImagePreview({ language, imageHelp }: { language: DiscordLanguage; imageHelp: string }) {
+  const p = PREVIEW[language === 'auto' ? 'en' : language];
+  return (
+    <div className="discord-preview" aria-label="Preview of the /image answer">
+      <span className="hint">Preview of the /image answer{language === 'auto' ? ' (each person sees their own language)' : ''}</span>
+      <div className="discord-embed">
+        <b>{p.title}</b>
+        <span className="discord-embed-label">{p.code}</span>
+        <span className="discord-embed-code">K7M2Q</span>
+        <span className="discord-embed-label">{p.how}</span>
+        <span>1. {p.s1}</span>
+        <span>2. {imageHelp || p.s2}</span>
+        <span>3. {p.s3}</span>
+        <div className="row" style={{ gap: 24, marginTop: 6 }}>
+          <span><b>{p.exp}</b><br />{p.in1h}</span>
+          <span><b>{p.size}</b><br />256×256</span>
+        </div>
+      </div>
+      <span className="discord-button">📋 {p.copy}</span>
+    </div>
+  );
+}
+
 const emptyCommand = (): DiscordCommand => ({ name: '', description: '', scriptId: '', path: '/', ephemeral: false, options: [] });
 
 function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: DiscordBot | null; scriptIds: string[]; onSaved: () => void }) {
@@ -113,6 +149,8 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
   const [rules, setRules] = useState<RuleRow[]>(toRows(bot?.access));
   const [cooldown, setCooldown] = useState(String(bot?.cooldownSeconds ?? 3));
   const [perMinute, setPerMinute] = useState(String(bot?.perMinute ?? 10));
+  const [language, setLanguage] = useState<DiscordLanguage>(bot?.language ?? 'auto');
+  const [imageHelp, setImageHelp] = useState(bot?.imageHelp ?? '');
   const [busy, setBusy] = useState<'save' | 'sync' | 'unlink' | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [unlinking, setUnlinking] = useState(false);
@@ -148,7 +186,10 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
         access: Object.fromEntries(liveRules.map((r) => [r.command, { roles: ids(r.roles), channels: ids(r.channels) }])),
         cooldownSeconds: cd,
         perMinute: pm,
+        language,
+        imageHelp: imageHelp.trim() || null,
       });
+      if (bot && bot.language !== language && bot.hasToken) toast.info('Language changed: click Register commands so the command descriptions follow.');
       toast.success(bot ? 'Bot settings saved.' : 'Bot linked. Now paste the Interactions Endpoint URL in Discord and register the commands.');
       setToken('');
       onSaved();
@@ -241,7 +282,26 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
             </span>
           </label>
         ))}
-        <span className="hint">The bot speaks English. Answers already follow each user&apos;s Discord language once a translation is added.</span>
+      </div>
+
+      <div className="card card-body stack">
+        <b>Messages</b>
+        <div className="row row-wrap" style={{ alignItems: 'flex-start' }}>
+          <div className="field" style={{ flex: '1 1 260px' }}>
+            <label className="label" htmlFor="db-lang">Language</label>
+            <select id="db-lang" className="select" value={language} onChange={(e) => setLanguage(e.target.value as DiscordLanguage)}>
+              {LANGUAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            <span className="hint">Answers and command descriptions. After changing it, click Register commands.</span>
+          </div>
+          <div className="field" style={{ flex: '2 1 360px' }}>
+            <label className="label" htmlFor="db-help">Where players type an image code</label>
+            <input id="db-help" className="input" maxLength={300} value={imageHelp} onChange={(e) => setImageHelp(e.target.value)}
+              placeholder="Find where the game asks for an image code." />
+            <span className="hint">Shown as step 2 in the /image answer, e.g. &quot;Open Guild → Emblem → Image code&quot;.</span>
+          </div>
+        </div>
+        <ImagePreview language={language} imageHelp={imageHelp.trim()} />
       </div>
 
       <div className="card card-body stack">

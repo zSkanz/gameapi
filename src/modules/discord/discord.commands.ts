@@ -6,10 +6,15 @@ const OPTION_TYPE: Record<OptionType, number> = { string: 3, integer: 4, boolean
 const EPHEMERAL = 64;
 const COLOUR = { ok: 0x5865f2, good: 0x2ecc71, warn: 0xf1c40f, bad: 0xed4245 };
 
-/** A command or option name/description, with Discord localizations from the catalog. */
+/**
+ * A command or option name/description. With language 'auto' the English text plus Discord
+ * localizations from the catalog; with a fixed language, that language's text only.
+ */
+let registering = 'auto';
 const named = (prefix: string) => {
   const nameKey = `${prefix}.name` as MessageKey;
   const descKey = `${prefix}.description` as MessageKey;
+  if (registering !== 'auto') return { name: t('en', nameKey), description: t(registering, descKey) };
   const nl = localizations(nameKey);
   const dl = localizations(descKey);
   return {
@@ -21,7 +26,15 @@ const named = (prefix: string) => {
 };
 
 /** Built-in commands, the same for every game. Words come from discord.i18n.ts. */
-export function builtinCommand(name: Builtin): Record<string, unknown> {
+export function builtinCommand(name: Builtin, language = 'auto'): Record<string, unknown> {
+  registering = language;
+  try {
+    return builtinShape(name);
+  } finally {
+    registering = 'auto';
+  }
+}
+function builtinShape(name: Builtin): Record<string, unknown> {
   switch (name) {
     case 'image':
       return {
@@ -65,9 +78,9 @@ export function builtinByName(name: string): Builtin | null {
 const SERVER_ONLY = { contexts: [0], integration_types: [0] };
 
 /** The full command list to register with Discord for one bot. */
-export function commandPayload(builtins: Record<Builtin, boolean>, custom: CustomCommand[]): Record<string, unknown>[] {
+export function commandPayload(builtins: Record<Builtin, boolean>, custom: CustomCommand[], language = 'auto'): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
-  for (const name of BUILTINS) if (builtins[name]) out.push({ ...builtinCommand(name), ...SERVER_ONLY });
+  for (const name of BUILTINS) if (builtins[name]) out.push({ ...builtinCommand(name, language), ...SERVER_ONLY });
   for (const c of custom) {
     out.push({
       ...SERVER_ONLY,
@@ -99,7 +112,7 @@ export interface Interaction {
   locale?: string;
   member?: { user?: DiscordUser; roles?: string[] };
   user?: DiscordUser;
-  data?: { name: string; options?: { name: string; type: number; value?: unknown }[]; resolved?: { attachments?: Record<string, any>; users?: Record<string, any> } };
+  data?: { name: string; custom_id?: string; component_type?: number; options?: { name: string; type: number; value?: unknown }[]; resolved?: { attachments?: Record<string, any>; users?: Record<string, any> } };
 }
 interface DiscordUser {
   id: string;
@@ -120,6 +133,7 @@ const clean = (v: unknown, max = 100) =>
 export interface Reply {
   content?: string;
   embeds?: Record<string, unknown>[];
+  components?: Record<string, unknown>[];
   flags?: number;
   allowed_mentions: { parse: [] };
 }
@@ -134,7 +148,22 @@ function failure(i: Interaction, r: ApiResult): Reply {
   return reply({ embeds: [{ description: `⚠️ ${text}`, color: COLOUR.bad }] });
 }
 
-export async function runBuiltin(name: Builtin, i: Interaction, call: CallApi): Promise<Reply> {
+/** The "Copy code" button: Discord bots cannot write to the clipboard, so the button answers
+ * (only to whoever pressed it) with the bare code, which copies cleanly with one long-press. */
+export const COPY_PREFIX = 'gameapi:copy:';
+export function copyAnswer(i: Interaction): Reply | null {
+  const id = i.data?.custom_id ?? '';
+  if (!id.startsWith(COPY_PREFIX)) return null;
+  const code = id.slice(COPY_PREFIX.length).replace(/[^0-9A-Za-z]/g, '').slice(0, 16);
+  return reply({ content: `${t(i.locale, 'image.copyHint')}\n${code}`, flags: EPHEMERAL });
+}
+
+export interface BuiltinOptions {
+  /** Game-specific step 2 for /image, e.g. "Open Guild → Emblem → Image code". */
+  imageHelp?: string | null;
+}
+
+export async function runBuiltin(name: Builtin, i: Interaction, call: CallApi, opts: BuiltinOptions = {}): Promise<Reply> {
   const L = i.locale;
   const user = userOf(i);
 
@@ -148,26 +177,47 @@ export async function runBuiltin(name: Builtin, i: Interaction, call: CallApi): 
     const d = r.data;
     const pending = d.status === 'pending';
     const rejected = d.status === 'rejected';
+    const code = clean(d.code, 16);
+    const unix = d.expiresAt ? Math.floor(Date.parse(d.expiresAt) / 1000) : null;
+    const lines: string[] = [];
+    if (rejected) {
+      lines.push(t(L, 'image.rejectedNote'));
+    } else {
+      lines.push(`**${t(L, 'image.yourCode')}**`, '```', code, '```');
+      if (pending) lines.push(t(L, 'image.pendingNote'), '');
+      lines.push(
+        `**${t(L, 'image.howTo')}**`,
+        `1. ${t(L, 'image.step1')}`,
+        `2. ${opts.imageHelp ? clean(opts.imageHelp, 300).replace(/\\([>\-→])/g, '$1') : t(L, 'image.step2')}`,
+        `3. ${t(L, 'image.step3')}`,
+      );
+    }
+    if (Array.isArray(d.replaced) && d.replaced.length) {
+      lines.push('', t(L, 'image.replaced', { codes: d.replaced.map((c: string) => `\`${clean(c, 10)}\``).join(', ') }));
+    } else if (d.duplicate) {
+      lines.push('', t(L, 'image.duplicate'));
+    }
+    const expires = rejected
+      ? []
+      : [{
+          name: t(L, 'image.expires'),
+          value: unix === null ? t(L, 'image.never') : pending ? t(L, 'image.expiresAfterApproval') : t(L, 'image.expiresValue', { relative: `<t:${unix}:R>`, time: `<t:${unix}:t>` }),
+          inline: true,
+        }];
     return reply({
       embeds: [
         {
-          title: t(L, 'image.code', { code: d.code }),
-          description: t(L, rejected ? 'image.rejected' : pending ? 'image.pending' : d.expiresAt ? 'image.readyExpires' : 'image.ready'),
+          title: t(L, rejected ? 'image.title.rejected' : pending ? 'image.title.pending' : 'image.title.ready'),
+          description: lines.join('\n'),
           color: rejected ? COLOUR.bad : pending ? COLOUR.warn : COLOUR.good,
           thumbnail: { url: att.url },
-          fields: [
-            { name: t(L, 'image.size'), value: `${d.width}×${d.height}`, inline: true },
-            // Discord shows <t:…:R> as "in an hour" in each reader's own language and clock.
-            ...(d.expiresAt && !rejected
-              ? [{ name: t(L, 'image.expires'), value: `<t:${Math.floor(Date.parse(d.expiresAt) / 1000)}:R>`, inline: true }]
-              : []),
-            ...(d.duplicate ? [{ name: t(L, 'image.note'), value: t(L, 'image.duplicate'), inline: true }] : []),
-            ...(Array.isArray(d.replaced) && d.replaced.length
-              ? [{ name: t(L, 'image.note'), value: t(L, 'image.replaced', { codes: d.replaced.map((c: string) => `\`${clean(c, 10)}\``).join(', ') }), inline: false }]
-              : []),
-          ],
+          fields: [...expires, { name: t(L, 'image.size'), value: `${d.width}×${d.height}`, inline: true }],
+          footer: { text: t(L, 'image.footer', { user: (user.global_name ?? user.username ?? '').slice(0, 64) || 'Discord' }) },
         },
       ],
+      ...(rejected
+        ? {}
+        : { components: [{ type: 1, components: [{ type: 2, style: 2, label: t(L, 'image.copy'), emoji: { name: '📋' }, custom_id: `${COPY_PREFIX}${d.code}` }] }] }),
     });
   }
 
@@ -206,7 +256,8 @@ export async function runBuiltin(name: Builtin, i: Interaction, call: CallApi): 
   return reply({
     embeds: [
       {
-        title: `💹 ${clean(item, 128)}`,
+        title: t(L, 'rap.title', { item: clean(item, 128) }),
+        footer: { text: t(L, 'rap.footer') },
         color: COLOUR.ok,
         fields: [
           { name: 'RAP', value: n(d.rap), inline: true },

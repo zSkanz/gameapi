@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { GAME_ID_REGEX } from '../../core/constants';
 import { GAME_KEY_PERMISSIONS } from '../../core/access/permissions';
 import { SCRIPT_ID_REGEX } from '../scripts/scripts.schemas';
+import { LANGUAGES } from './discord.i18n';
 
 /** Discord's own rule for command and option names (lower case for slash commands). */
 export const COMMAND_NAME_REGEX = /^[-_\p{Ll}\p{Lo}\p{N}]{1,32}$/u;
@@ -72,6 +73,10 @@ export const PutBotBody = z
     cooldownSeconds: z.number().int().min(0).max(3600).optional(),
     /** Most commands one person can run per minute. */
     perMinute: z.number().int().min(1).max(120).optional(),
+    /** 'auto' = each person's Discord language; or a fixed one. Re-register commands after changing it. */
+    language: z.enum(LANGUAGES).optional(),
+    /** Where players type an image code in this game, e.g. "Open Guild → Emblem → Image code". null clears it. */
+    imageHelp: z.string().trim().max(300).nullable().optional(),
   })
   .strict();
 export type PutBotBody = z.infer<typeof PutBotBody>;

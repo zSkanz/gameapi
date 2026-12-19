@@ -15,6 +15,8 @@ export interface BotInfo {
   access: Access;
   cooldownSeconds: number;
   perMinute: number;
+  language: string;
+  imageHelp: string | null;
   interactions: number;
   lastInteractionAt: string | null;
   lastError: string | null;
@@ -35,6 +37,8 @@ export interface BotRuntime {
   access: Access;
   cooldownSeconds: number;
   perMinute: number;
+  language: string;
+  imageHelp: string | null;
 }
 
 type Row = Record<string, any>;
@@ -52,6 +56,8 @@ const toInfo = (r: Row): BotInfo => ({
   access: r.access,
   cooldownSeconds: r.cooldown_seconds,
   perMinute: r.per_minute,
+  language: r.language,
+  imageHelp: r.image_help,
   interactions: Number(r.interactions),
   lastInteractionAt: iso(r.last_interaction_at),
   lastError: r.last_error,
@@ -62,7 +68,7 @@ const toInfo = (r: Row): BotInfo => ({
 });
 
 const INFO_COLS = `application_id, public_key, (bot_token IS NOT NULL) AS has_token, guild_id, enabled, permissions, builtins, commands,
-  access, cooldown_seconds, per_minute, interactions, last_interaction_at, last_error, last_error_at, last_sync_at, last_sync_error, updated_at`;
+  access, cooldown_seconds, per_minute, language, image_help, interactions, last_interaction_at, last_error, last_error_at, last_sync_at, last_sync_error, updated_at`;
 
 export const botNotFound = () => new AppError('DISCORD_BOT_NOT_FOUND', 404, 'This game has no Discord bot linked yet.');
 const RUNTIME_CACHE_MS = 10_000;
@@ -81,14 +87,15 @@ export class DiscordRepository {
     const hit = this.runtime.get(gameId);
     if (hit && Date.now() - hit.at < RUNTIME_CACHE_MS) return hit.bot;
     const r = await this.pg.query(
-      `SELECT application_id, public_key, enabled, permissions, builtins, commands, access, cooldown_seconds, per_minute
+      `SELECT application_id, public_key, enabled, permissions, builtins, commands, access, cooldown_seconds, per_minute, language, image_help
          FROM discord_bot WHERE game_id = $1`,
       [gameId],
     );
     const row = r.rows[0];
     const bot = row
       ? { applicationId: row.application_id, publicKey: row.public_key, enabled: row.enabled, permissions: row.permissions, builtins: row.builtins, commands: row.commands,
-          access: row.access, cooldownSeconds: row.cooldown_seconds, perMinute: row.per_minute }
+          access: row.access, cooldownSeconds: row.cooldown_seconds, perMinute: row.per_minute,
+          language: row.language, imageHelp: row.image_help }
       : null;
     if (this.runtime.size > 5000) this.runtime.clear();
     this.runtime.set(gameId, { at: Date.now(), bot });
@@ -106,11 +113,11 @@ export class DiscordRepository {
     try {
       const r = await this.pg.query(
         `INSERT INTO discord_bot (game_id, application_id, public_key, bot_token, guild_id, enabled, permissions, builtins, commands, created_by,
-                                  access, cooldown_seconds, per_minute)
+                                  access, cooldown_seconds, per_minute, language, image_help)
          VALUES ($1, $2, lower($3), $4, $5, COALESCE($6, true),
                  COALESCE($7, '{images:read,images:write,groups:read,rap:read,scripts:run}'::text[]),
                  COALESCE($8::jsonb, '{"image": true, "leaderboard": true, "rap": true}'::jsonb), COALESCE($9::jsonb, '[]'::jsonb), $10,
-                 COALESCE($13::jsonb, '{}'::jsonb), COALESCE($14, 3), COALESCE($15, 10))
+                 COALESCE($13::jsonb, '{}'::jsonb), COALESCE($14, 3), COALESCE($15, 10), COALESCE($16, 'auto'), $17)
          ON CONFLICT (game_id) DO UPDATE SET
            application_id = EXCLUDED.application_id,
            public_key = EXCLUDED.public_key,
@@ -123,12 +130,15 @@ export class DiscordRepository {
            access = COALESCE($13::jsonb, discord_bot.access),
            cooldown_seconds = COALESCE($14, discord_bot.cooldown_seconds),
            per_minute = COALESCE($15, discord_bot.per_minute),
+           language = COALESCE($16, discord_bot.language),
+           image_help = CASE WHEN $18 THEN discord_bot.image_help ELSE EXCLUDED.image_help END,
            updated_at = now()
          RETURNING ${INFO_COLS}, (xmax = 0) AS created`,
         [
           gameId, b.applicationId, b.publicKey, b.botToken ?? null, b.guildId ?? null, b.enabled ?? null, b.permissions ?? null,
           b.builtins ? JSON.stringify(b.builtins) : null, b.commands ? JSON.stringify(b.commands) : null, actor, keepToken, b.guildId === undefined,
           b.access ? JSON.stringify(b.access) : null, b.cooldownSeconds ?? null, b.perMinute ?? null,
+          b.language ?? null, b.imageHelp || null, b.imageHelp === undefined,
         ],
       );
       this.runtime.delete(gameId);

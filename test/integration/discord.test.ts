@@ -112,12 +112,38 @@ describe.skipIf(!DB_URL)('discord bots (real Postgres + Redis, Discord mocked)',
     const edit = await waitForEdit(cmd.token);
     expect(edit.url).toBe(`https://discord.test/api/v10/webhooks/${APP_ID}/${cmd.token}/messages/@original`);
     const embed = edit.body.embeds[0];
-    expect(embed.title).toMatch(/^Code: [A-Z0-9]{5}$/);
-    expect(embed.description).toMatch(/Ready/);
+    expect(embed.title).toBe('🖼️ Your image code is ready');
+    const code = /```\n([A-Z0-9]{5})\n```/.exec(embed.description)![1]!;
+    expect(embed.description).toContain('**How to use it**');
+    expect(embed.description).toContain('2. Find where the game asks for an image code.');
     expect(edit.body.allowed_mentions).toEqual({ parse: [] });
-    expect(embed.fields.find((f: any) => f.name === 'Expires').value).toMatch(/^<t:\d+:R>$/);
-    expect(embed.description).toMatch(/before it expires/);
-    const code = embed.title.slice(6);
+    expect(embed.fields.find((f: any) => f.name === '⏰ Expires').value).toMatch(/^<t:\d+:R> \(<t:\d+:t>\)$/);
+    expect(embed.footer.text).toBe('Sent by Player');
+    const button = edit.body.components[0].components[0];
+    expect(button).toMatchObject({ type: 2, label: 'Copy code', custom_id: `gameapi:copy:${code}` });
+
+    // the button answers only the presser, with the bare code
+    const press = await signed({ id: '2', application_id: APP_ID, type: 3, token: 'b', guild_id: '999999999999999999', locale: 'en-US', data: { custom_id: button.custom_id, component_type: 2 } });
+    expect(press.json()).toMatchObject({ type: 4, data: { flags: 64 } });
+    expect(press.json().data.content.split('\n')[1]).toBe(code);
+
+    // a fixed language and the game's own instructions
+    await call(app, 'PUT', B, { ...t, body: { applicationId: APP_ID, publicKey: PUBLIC_HEX, language: 'pt-BR', imageHelp: 'Open Guild > Emblem > Image code' } });
+    const pt = command('image', [{ name: 'file', type: 11, value: 'att1' }], {
+      resolved: { attachments: { att1: { id: 'att1', url: 'https://1.1.1.1/flag.png', filename: 'flag.png', content_type: 'image/png', size: png.length } } },
+    });
+    await signed(pt);
+    const e2 = (await waitForEdit(pt.token)).body.embeds[0];
+    expect(e2.title).toBe('🖼️ Seu código de imagem está pronto');
+    expect(e2.description).toContain('2. Open Guild > Emblem > Image code');
+    const reg = await call(app, 'POST', `${B}/sync`, t);
+    expect(reg.status).toBe(200);
+    const sent = discordCalls.filter((c) => c.method === 'PUT').at(-1)!.body;
+    expect(sent.find((c: any) => c.name === 'image')).toMatchObject({ name: 'image', description: 'Transforme uma imagem em um código para usar no jogo' });
+    expect(sent.find((c: any) => c.name === 'image').description_localizations).toBeUndefined();
+    await call(app, 'PUT', B, { ...t, body: { applicationId: APP_ID, publicKey: PUBLIC_HEX, language: 'auto', imageHelp: null } });
+    expect((await call(app, 'GET', B, t)).body.data).toMatchObject({ language: 'auto', imageHelp: null });
+
     const info = await call(app, 'GET', `/v1/games/gd/images/${code}/info`, t);
     expect(info.body.data).toMatchObject({ uploaderId: 'discord:555555555555555555', label: 'Flag', width: 64, height: 32 });
   });
@@ -176,7 +202,7 @@ route('POST', '/stock', async () => api.post('/stock/x/get', { expectedStock: 1 
 
     const lb = (extra: object = {}) => ({ ...command('leaderboard', [{ name: 'by', type: 3, value: 'members' }]), ...extra });
     const wrong = await signed(lb({ channel_id: '111111111111111111' }));
-    expect(wrong.json()).toMatchObject({ type: 4, data: { flags: 64, content: 'Use this command in <#888888888888888888>.' } });
+    expect(wrong.json()).toMatchObject({ type: 4, data: { flags: 64, content: 'This command works only in <#888888888888888888>.' } });
     expect((await signed(lb())).json()).toEqual({ type: 5, data: {} });
     expect((await signed(lb({ guild_id: undefined }))).json().data.content).toBe('Use this command in the server.');
 
@@ -189,7 +215,7 @@ route('POST', '/stock', async () => api.post('/stock/x/get', { expectedStock: 1 
     await call(app, 'PUT', B, { ...t, body: { ...base, access: {}, cooldownSeconds: 30, perMinute: 2 } });
     const as = (id: string) => ({ ...command('rap', [{ name: 'item', type: 3, value: 'dragon-sword' }]), member: { user: { id } } });
     expect((await signed(as('333333333333333333'))).json().type).toBe(5);
-    expect((await signed(as('333333333333333333'))).json().data.content).toMatch(/^Slow down! Try again in \d+s\.$/);
+    expect((await signed(as('333333333333333333'))).json().data.content).toMatch(/^Slow down! You can use another command in \d+s\.$/);
     expect((await signed(as('333333333333333334'))).json().type).toBe(5); // someone else is not affected
     await call(app, 'PUT', B, { ...t, body: { ...base, cooldownSeconds: 0, perMinute: 2 } });
     expect((await signed(as('333333333333333335'))).json().type).toBe(5);

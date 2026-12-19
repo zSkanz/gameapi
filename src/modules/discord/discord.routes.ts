@@ -8,8 +8,8 @@ import { GAME_ID_REGEX } from '../../core/constants';
 import { grantInternal, INTERNAL_HEADER } from '../../core/auth/internal-calls';
 import { botNotFound, type DiscordRepository } from './discord.repository';
 import { discordCall, discordError, editOriginal, verifyInteraction } from './discord.api';
-import { builtinByName, commandPayload, runBuiltin, scriptFailure, scriptOptions, scriptReply, userOf, type ApiResult, type CallApi, type Interaction, type Reply } from './discord.commands';
-import { t } from './discord.i18n';
+import { builtinByName, commandPayload, copyAnswer, runBuiltin, scriptFailure, scriptOptions, scriptReply, userOf, type ApiResult, type CallApi, type Interaction, type Reply } from './discord.commands';
+import { answerLocale, t } from './discord.i18n';
 import { checkAccess } from './discord.access';
 import * as S from './discord.schemas';
 
@@ -19,7 +19,7 @@ const INFO = {
   builtins: { image: true, leaderboard: true, rap: true },
   commands: [{ name: 'daily', description: 'Claim your daily reward', scriptId: 'rewards', path: '/daily', ephemeral: true, options: [] }],
   access: { '*': { roles: [], channels: ['1100000000000000001'] }, image: { roles: ['1200000000000000002'], channels: [] } },
-  cooldownSeconds: 3, perMinute: 10,
+  cooldownSeconds: 3, perMinute: 10, language: 'auto', imageHelp: 'Open Guild → Emblem → Image code',
   interactions: 1520, lastInteractionAt: '2026-12-18T12:00:00.000Z', lastError: null, lastErrorAt: null, lastSyncAt: '2026-12-18T11:00:00.000Z', lastSyncError: null,
   updatedAt: '2026-12-18T11:00:00.000Z', interactionsUrl: 'https://api.yourgame.com/v1/discord/interactions/sword-sim',
 };
@@ -60,7 +60,9 @@ export function registerDiscordSettingsRoutes(app: FastifyInstance, repo: Discor
             'Omit botToken to keep the stored one. permissions = what the bot may do in this game (a subset of the game-key permissions). ' +
             'commands = custom slash commands, each calling a game script route with POST. ' +
             'Anyone in the server can use the commands unless access limits them: access["<command>"] or access["*"] = { roles, channels } (Discord ids; empty = everyone / everywhere). ' +
-            'cooldownSeconds and perMinute are anti-spam limits per Discord user.',
+            'cooldownSeconds and perMinute are anti-spam limits per Discord user. ' +
+            'language: auto (each person\'s Discord language) or en, pt-BR, es-ES; register the commands again after changing it so their descriptions follow. ' +
+            'imageHelp: where players type an image code in your game, shown in the /image answer.',
           params: P,
           body: S.PutBotBody,
           requestExample: { applicationId: '1234567890123456789', publicKey: '0f'.repeat(32), botToken: '<your-bot-token>', commands: INFO.commands },
@@ -119,7 +121,7 @@ export function registerDiscordSettingsRoutes(app: FastifyInstance, repo: Discor
       const [secret, bot] = await Promise.all([repo.token(gameId), repo.get(gameId)]);
       if (!secret || !bot) throw botNotFound();
       if (!secret.botToken) throw new AppError('DISCORD_TOKEN_MISSING', 400, 'Save the bot token first (Developer Portal -> Bot -> Reset Token). It is only used to register commands.');
-      const commands = commandPayload(bot.builtins, bot.commands);
+      const commands = commandPayload(bot.builtins, bot.commands, bot.language);
       const path = secret.guildId
         ? `/applications/${secret.applicationId}/guilds/${secret.guildId}/commands`
         : `/applications/${secret.applicationId}/commands`;
@@ -185,14 +187,22 @@ export async function discordInteractionsPlugin(app: FastifyInstance, opts: { re
         reply.code(401);
         return { error: 'invalid request signature' };
       }
-      const i = req.body as Interaction;
-      if (i.application_id !== bot.applicationId) {
+      const body = req.body as Interaction;
+      if (body.application_id !== bot.applicationId) {
         reply.code(401);
         return { error: 'wrong application' };
       }
 
+      // Answers speak the game's language, or each person's own ('auto').
+      const i: Interaction = { ...body, locale: answerLocale(bot.language, body.locale) ?? 'en' };
+
       // Discord's raw protocol, not our envelope: { type, data }.
       if (i.type === 1) return { type: 1 }; // PING -> PONG
+      if (i.type === 3) {
+        // a button on one of our messages ("Copy code")
+        const copy = copyAnswer(i);
+        return { type: 4, data: copy ?? { content: t(i.locale, 'error.generic'), flags: 64 } };
+      }
       if (i.type !== 2) return { type: 4, data: { content: t(i.locale, 'error.generic'), flags: 64 } };
       if (!bot.enabled) return { type: 4, data: { content: t(i.locale, 'error.disabled'), flags: 64 } };
 
@@ -213,7 +223,7 @@ export async function discordInteractionsPlugin(app: FastifyInstance, opts: { re
         try {
           const call = await apiCaller(app, gameId, bot.permissions);
           if (builtin) {
-            message = await runBuiltin(builtin, i, call.call);
+            message = await runBuiltin(builtin, i, call.call, { imageHelp: bot.imageHelp });
           } else {
             const user = userOf(i);
             const r = await call.call('POST', `/scripts/${encodeURIComponent(custom!.scriptId)}/run${custom!.path === '/' ? '' : custom!.path}`, {
