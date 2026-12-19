@@ -4,6 +4,7 @@ import { Boxes, ChevronRight, KeyRound, Pencil, Plus, Trash2, UserMinus, UserPlu
 import { api, type AccessRole, type Member, type Project, type ProjectKey } from '../api';
 import { useAuth } from '../auth';
 import { useAsync } from '../useAsync';
+import { SortTh, at, sortRows, useSort, useSortedRows } from '../sort';
 import {
   Alert,
   ConfirmModal,
@@ -108,9 +109,10 @@ export function ProjectGamesTab() {
   const { project, reload } = useProject();
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [sort, onSort] = useSort<'game' | 'stockKeys' | 'serials' | 'activeKeys' | 'status' | 'created'>('game', 'asc', () => setOffset(0));
   const games = useAsync(
-    (signal) => api.listGames({ projectId: project.projectId, limit: 50, offset }, signal),
-    [project.projectId, offset],
+    (signal) => api.listGames({ projectId: project.projectId, limit: 50, offset, ...sort }, signal),
+    [project.projectId, offset, sort.sort, sort.order],
   );
 
   return (
@@ -137,12 +139,12 @@ export function ProjectGamesTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Game</th>
-                    <th className="num">Stock</th>
-                    <th className="num">Serials</th>
-                    <th className="num">Keys</th>
-                    <th>Status</th>
-                    <th>Created</th>
+                    <SortTh label="Game" k="game" text state={sort} onSort={onSort} />
+                    <SortTh label="Stock" k="stockKeys" num state={sort} onSort={onSort} />
+                    <SortTh label="Serials" k="serials" num state={sort} onSort={onSort} />
+                    <SortTh label="Keys" k="activeKeys" num state={sort} onSort={onSort} />
+                    <SortTh label="Status" k="status" text state={sort} onSort={onSort} />
+                    <SortTh label="Created" k="created" state={sort} onSort={onSort} />
                   </tr>
                 </thead>
                 <tbody>
@@ -217,10 +219,11 @@ export function ProjectMembersTab() {
   const { session } = useAuth();
   const toast = useToast();
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<'person' | 'role' | 'status' | 'joined'>('person', 'asc', () => setOffset(0));
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
   const [busy, setBusy] = useState(false);
-  const members = useAsync((signal) => api.listMembers(project.projectId, { limit: 100, offset }, signal), [project.projectId, offset]);
+  const members = useAsync((signal) => api.listMembers(project.projectId, { limit: 100, offset, ...sort }, signal), [project.projectId, offset, sort.sort, sort.order]);
   const roles = useAsync((signal) => api.listProjectRoles(project.projectId, signal), [project.projectId]);
   const manage = project.can.membersManage;
 
@@ -277,10 +280,10 @@ export function ProjectMembersTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Person</th>
-                    <th>Role</th>
-                    <th>Status</th>
-                    <th>Joined</th>
+                    <SortTh label="Person" k="person" text state={sort} onSort={onSort} />
+                    <SortTh label="Role" k="role" text state={sort} onSort={onSort} />
+                    <SortTh label="Status" k="status" text state={sort} onSort={onSort} />
+                    <SortTh label="Joined" k="joined" state={sort} onSort={onSort} />
                     {manage ? <th className="actions" /> : null}
                   </tr>
                 </thead>
@@ -401,6 +404,8 @@ export function ProjectRolesTab() {
   const catalog = useAsync((signal) => api.permissions(signal), []);
   const [editing, setEditing] = useState<AccessRole | 'new' | null>(null);
   const [deleting, setDeleting] = useState<AccessRole | null>(null);
+  const [rSort, onRSort] = useSort<'role' | 'permissions'>('role', 'asc');
+  const sortedRoles = useSortedRows(roles.data?.items, rSort, { role: (r) => r.name, permissions: (r) => r.permissions.length });
   const [busy, setBusy] = useState(false);
   const manage = project.can.roles;
 
@@ -443,13 +448,13 @@ export function ProjectRolesTab() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Role</th>
-                  <th>Permissions</th>
+                  <SortTh label="Role" k="role" text state={rSort} onSort={onRSort} />
+                  <SortTh label="Permissions" k="permissions" state={rSort} onSort={onRSort} />
                   {manage ? <th className="actions" /> : null}
                 </tr>
               </thead>
               <tbody>
-                {(roles.data?.items ?? []).map((r) => (
+                {sortedRoles.map((r) => (
                   <tr key={r.roleId}>
                     <td style={{ minWidth: 200 }}>
                       <div className="row">
@@ -611,7 +616,13 @@ export function ProjectKeysTab() {
   const [showRevoked, setShowRevoked] = useState(false);
   const [busy, setBusy] = useState(false);
   const manage = project.can.keysManage;
-  const items = (keys.data?.items ?? []).filter((k) => showRevoked || !k.revokedAt);
+  const [kSort, onKSort] = useSort<'key' | 'permissions' | 'lastUsed' | 'created'>('created', 'desc');
+  const items = sortRows((keys.data?.items ?? []).filter((k) => showRevoked || !k.revokedAt), kSort, {
+    key: (k) => k.name,
+    permissions: (k) => k.permissions.length,
+    lastUsed: (k) => at(k.lastUsedAt),
+    created: (k) => at(k.createdAt),
+  });
 
   async function revoke() {
     if (!revoking) return;
@@ -659,10 +670,10 @@ export function ProjectKeysTab() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Permissions</th>
-                  <th>Last used</th>
-                  <th>Created</th>
+                  <SortTh label="Key" k="key" text state={kSort} onSort={onKSort} />
+                  <SortTh label="Permissions" k="permissions" state={kSort} onSort={onKSort} />
+                  <SortTh label="Last used" k="lastUsed" state={kSort} onSort={onKSort} />
+                  <SortTh label="Created" k="created" state={kSort} onSort={onKSort} />
                   {manage ? <th className="actions" /> : null}
                 </tr>
               </thead>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { api } from '../api';
+import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { Luau } from '../luau';
 import { useAsync } from '../useAsync';
 import { Alert, CollapsibleCard, CopyButton, EmptyState, ErrorState, LoadingState, TimeCell, num } from '../ui';
@@ -13,6 +14,14 @@ export function FunnelTab() {
   const [includeDeleted, setIncludeDeleted] = useState(false);
 
   const funnels = useAsync((signal) => api.listFunnels(gameId, { includeDeleted }, signal), [gameId, includeDeleted]);
+  const [sort, onSort] = useSort<'funnel' | 'kind' | 'steps' | 'lastEvent' | 'state'>('lastEvent', 'desc');
+  const sortedFunnels = useSortedRows(funnels.data?.items, sort, {
+    funnel: (r) => r.displayName || r.funnelName,
+    kind: (r) => r.kind,
+    steps: (r) => r.stepCount,
+    lastEvent: (r) => at(r.lastEventAt),
+    state: (r) => (r.deletedAt ? 'deleted' : r.lastEventAt ? 'live' : 'idle'),
+  });
 
   return (
     <div className="stack">
@@ -38,16 +47,16 @@ export function FunnelTab() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Funnel</th>
-                  <th>Kind</th>
-                  <th className="num">Steps</th>
-                  <th>Last event</th>
-                  <th>State</th>
+                  <SortTh label="Funnel" k="funnel" text state={sort} onSort={onSort} />
+                  <SortTh label="Kind" k="kind" text state={sort} onSort={onSort} />
+                  <SortTh label="Steps" k="steps" num state={sort} onSort={onSort} />
+                  <SortTh label="Last event" k="lastEvent" state={sort} onSort={onSort} />
+                  <SortTh label="State" k="state" text state={sort} onSort={onSort} />
                   <th className="actions" />
                 </tr>
               </thead>
               <tbody>
-                {funnels.data.items.map((row) => (
+                {sortedFunnels.map((row) => (
                   <tr
                     key={row.funnelName}
                     className={row.deletedAt ? 'row-deleted' : undefined}

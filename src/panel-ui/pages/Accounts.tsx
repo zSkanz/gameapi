@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Fingerprint, KeyRound, Plus, ShieldCheck, UserMinus, UserCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, errorMessage, type Role, type User } from '../api';
+import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAuth } from '../auth';
 import { useAsync } from '../useAsync';
 import {
@@ -29,6 +30,14 @@ export function Accounts() {
   const [secret, setSecret] = useState<{ username: string; password: string } | null>(null);
 
   const users = useAsync((signal) => api.listUsers(signal), []);
+  const [sort, onSort] = useSort<'account' | 'type' | 'state' | 'created' | 'lastLogin'>('account', 'asc');
+  const sortedUsers = useSortedRows(users.data?.items, sort, {
+    account: (u) => u.name || u.username,
+    type: (u) => u.role,
+    state: (u) => (u.disabledAt ? 'disabled' : u.mustChangePassword ? 'must change password' : 'active'),
+    created: (u) => at(u.createdAt),
+    lastLogin: (u) => at(u.lastLoginAt),
+  });
 
   async function patch(user: User, body: { role?: Role; disabled?: boolean }) {
     try {
@@ -67,16 +76,16 @@ export function Accounts() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Account</th>
-                  <th>Type</th>
-                  <th>State</th>
-                  <th>Created</th>
-                  <th>Last login</th>
+                  <SortTh label="Account" k="account" text state={sort} onSort={onSort} />
+                  <SortTh label="Type" k="type" text state={sort} onSort={onSort} />
+                  <SortTh label="State" k="state" text state={sort} onSort={onSort} />
+                  <SortTh label="Created" k="created" state={sort} onSort={onSort} />
+                  <SortTh label="Last login" k="lastLogin" state={sort} onSort={onSort} />
                   <th className="actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {users.data.items.map((u) => {
+                {sortedUsers.map((u) => {
                   const isSelf = u.userId === session?.userId;
                   return (
                     <tr key={u.userId} className={u.disabledAt ? 'row-deleted' : undefined}>

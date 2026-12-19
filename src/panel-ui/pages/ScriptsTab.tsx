@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Pause, Play, Plus, Save, Trash2, FlaskConical, RefreshCw } from 'lucide-react';
 import { errorMessage, scriptsApi, type Script, type ScriptLog, type ScriptTestResult } from '../api';
+import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAsync } from '../useAsync';
 import { JsonEditor } from '../json';
 import { tokenizeJs } from '../js';
@@ -452,6 +453,14 @@ function TestPanel({
 function RecentRuns({ gameId, scriptId }: { gameId: string; scriptId: string }) {
   const runs = useAsync((signal) => scriptsApi.runs(gameId, scriptId, signal), [gameId, scriptId]);
   const [open, setOpen] = useState<number | null>(null);
+  const [sort, onSort] = useSort<'when' | 'request' | 'result' | 'time' | 'caller'>('when', 'desc');
+  const sortedRuns = useSortedRows(runs.data, sort, {
+    when: (r) => at(r.at),
+    request: (r) => `${r.path} ${r.method}`,
+    result: (r) => (r.ok ? 'OK' : (r.error ?? 'Error')),
+    time: (r) => r.ms,
+    caller: (r) => r.caller,
+  });
   return (
     <CollapsibleCard
       title="Recent runs"
@@ -469,15 +478,15 @@ function RecentRuns({ gameId, scriptId }: { gameId: string; scriptId: string }) 
           <table className="table">
             <thead>
               <tr>
-                <th>When</th>
-                <th>Request</th>
-                <th>Result</th>
-                <th className="num">Time</th>
-                <th>Caller</th>
+                <SortTh label="When" k="when" state={sort} onSort={onSort} />
+                <SortTh label="Request" k="request" text state={sort} onSort={onSort} />
+                <SortTh label="Result" k="result" text state={sort} onSort={onSort} />
+                <SortTh label="Time" k="time" num state={sort} onSort={onSort} />
+                <SortTh label="Caller" k="caller" text state={sort} onSort={onSort} />
               </tr>
             </thead>
             <tbody>
-              {runs.data.map((r, i) => (
+              {sortedRuns.map((r, i) => (
                 <Fragment key={i}>
                   <tr className="row-click" onClick={() => setOpen(open === i ? null : i)}>
                     <td><TimeCell iso={r.at} /></td>
@@ -508,6 +517,8 @@ function Storage({ gameId, canWrite }: { gameId: string; canWrite: boolean }) {
   const toast = useToast();
   const [prefix, setPrefix] = useState('');
   const kv = useAsync((signal) => scriptsApi.kv(gameId, prefix, signal), [gameId, prefix]);
+  const [kSort, onKSort] = useSort<'key' | 'expires' | 'updated'>('key', 'asc');
+  const sortedKv = useSortedRows(kv.data, kSort, { key: (e) => e.key, expires: (e) => at(e.expiresAt), updated: (e) => at(e.updatedAt) });
   const del = async (key: string) => {
     try {
       await scriptsApi.kvDelete(gameId, key);
@@ -532,15 +543,15 @@ function Storage({ gameId, canWrite }: { gameId: string; canWrite: boolean }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Key</th>
+                  <SortTh label="Key" k="key" text state={kSort} onSort={onKSort} />
                   <th>Value</th>
-                  <th>Expires</th>
-                  <th>Updated</th>
+                  <SortTh label="Expires" k="expires" text state={kSort} onSort={onKSort} />
+                  <SortTh label="Updated" k="updated" state={kSort} onSort={onKSort} />
                   {canWrite ? <th /> : null}
                 </tr>
               </thead>
               <tbody>
-                {kv.data.map((e) => (
+                {sortedKv.map((e) => (
                   <tr key={e.key}>
                     <td className="mono cell-key">{e.key}</td>
                     <td className="mono script-kv-value">{JSON.stringify(e.value)}</td>

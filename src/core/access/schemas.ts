@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sortFields } from '../http/sorting';
 import { GAME_ID_REGEX } from '../constants';
 
 /** Project ids share the game id charset (they appear next to each other in URLs and logs). */
@@ -74,7 +75,15 @@ export const UpdateRoleBody = z
 
 export const CreateApiKeyBody = z.object({ name: Name, permissions: PermissionList.min(1) }).strict();
 
+export const AUDIT_SORTS = ['when', 'action', 'who', 'project', 'target'] as const;
+export const MEMBER_SORTS = ['person', 'role', 'status', 'joined'] as const;
+export const MemberListQuery = z.object({
+  ...sortFields(MEMBER_SORTS),
+  limit: z.coerce.number().int().min(1).max(1000).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
 export const AuditQuery = z.object({
+  ...sortFields(AUDIT_SORTS),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
   action: z.string().max(64).optional(),

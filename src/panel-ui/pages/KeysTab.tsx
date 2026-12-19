@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Ban, Pencil, Plus } from 'lucide-react';
 import { ALL_SCOPES, api, errorMessage, type ApiKey, type Scope } from '../api';
 import { useAsync } from '../useAsync';
+import { SortTh, useSort } from '../sort';
 import {
   Alert,
   ConfirmModal,
@@ -26,6 +27,7 @@ export function KeysTab() {
 
   const [includeRevoked, setIncludeRevoked] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<'label' | 'keyId' | 'created' | 'lastUsed' | 'state'>('created', 'desc', () => setOffset(0));
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ApiKey | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
@@ -33,8 +35,8 @@ export function KeysTab() {
   const [fullKey, setFullKey] = useState<string | null>(null);
 
   const keys = useAsync(
-    (signal) => api.listKeys(gameId, { includeRevoked, limit: LIMIT, offset }, signal),
-    [gameId, includeRevoked, offset],
+    (signal) => api.listKeys(gameId, { includeRevoked, limit: LIMIT, offset, ...sort }, signal),
+    [gameId, includeRevoked, offset, sort.sort, sort.order],
   );
 
   function done() {
@@ -80,12 +82,12 @@ export function KeysTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Label</th>
-                    <th>Key ID</th>
+                    <SortTh label="Label" k="label" text state={sort} onSort={onSort} />
+                    <SortTh label="Key ID" k="keyId" text state={sort} onSort={onSort} />
                     <th>Scopes</th>
-                    <th>Created</th>
-                    <th>Last used</th>
-                    <th>State</th>
+                    <SortTh label="Created" k="created" state={sort} onSort={onSort} />
+                    <SortTh label="Last used" k="lastUsed" state={sort} onSort={onSort} />
+                    <SortTh label="State" k="state" text state={sort} onSort={onSort} />
                     <th className="actions">Actions</th>
                   </tr>
                 </thead>

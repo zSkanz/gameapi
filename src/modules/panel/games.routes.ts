@@ -1,4 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { orderBy, type SortColumns } from '../../core/http/sorting';
+
+/** Counts sort by their output column (an alias is allowed alone in ORDER BY). */
+const GAME_COLUMNS: SortColumns<'game' | 'project' | 'status' | 'stockKeys' | 'serials' | 'activeKeys' | 'keyLimit' | 'created'> = {
+  game: ['lower(g.name)', 'asc'],
+  project: ['lower(p.name)', 'asc'],
+  status: ['g.status', 'asc'],
+  stockKeys: ['stock_keys', 'desc'],
+  serials: ['serial_keys', 'desc'],
+  activeKeys: ['active_keys', 'desc'],
+  keyLimit: ['g.max_keys', 'desc'],
+  created: ['g.created_at', 'desc'],
+};
 import { ok } from '../../core/http/envelope';
 import { Errors } from '../../core/errors/app-error';
 import { withTx } from '../../core/db/tx';
@@ -75,7 +88,7 @@ export function registerPanelGamesRoutes(app: FastifyInstance): void {
   const principal = (req: FastifyRequest) => req.principal!;
 
   app.get('/games', { config: session, preHandler: [panelGlobal(null)] }, async (req) => {
-    const { q, includeDeleted, projectId, limit, offset } = GameListQuery.parse(req.query);
+    const { q, includeDeleted, projectId, limit, offset, sort, order } = GameListQuery.parse(req.query);
     const visible = visibleProjects(principal(req));
     const r = await app.pg.query(
       `${SELECT.replace('SELECT g.game_id', 'SELECT COUNT(*) OVER() AS total, g.game_id')}
@@ -83,7 +96,7 @@ export function registerPanelGamesRoutes(app: FastifyInstance): void {
          AND ($4::boolean OR g.deleted_at IS NULL)
          AND ($5::text[] IS NULL OR g.project_id = ANY($5::text[]))
          AND ($6::text IS NULL OR g.project_id = $6)
-       ORDER BY p.name, g.game_id LIMIT $2 OFFSET $3`,
+       ORDER BY ${sort ? orderBy(GAME_COLUMNS, { sort, order }, 'game', 'g.game_id') : 'p.name, g.game_id'} LIMIT $2 OFFSET $3`,
       [q ?? null, limit, offset, includeDeleted, visible === 'all' ? null : visible, projectId ?? null],
     );
     const total = r.rowCount && r.rowCount > 0 ? Number(r.rows[0].total) : 0;

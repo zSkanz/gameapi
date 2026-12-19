@@ -244,7 +244,7 @@ export const api = {
     request<{ gameId: string; restored: boolean; effectiveWithinSeconds: number }>('POST', `${game(gameId)}/restore`),
 
   // ---- api keys ----
-  listKeys: (gameId: string, query: { includeRevoked?: boolean; limit: number; offset: number }, signal?: AbortSignal) =>
+  listKeys: (gameId: string, query: { includeRevoked?: boolean; limit: number; offset: number; sort?: string; order?: 'asc' | 'desc' }, signal?: AbortSignal) =>
     request<Paged<ApiKey>>('GET', `${game(gameId)}/keys`, { query, ...(signal ? { signal } : {}) }),
   createKey: (gameId: string, body: { label: string; scopes: Scope[] }) =>
     request<{ key: ApiKey; fullKey: string }>('POST', `${game(gameId)}/keys`, { body }),
@@ -387,7 +387,7 @@ export const api = {
     request<ProjectInfo & { counts: Project['counts'] }>('GET', proj(projectId), sig(signal)),
   updateProject: (projectId: string, body: { name?: string; status?: 'active' | 'disabled' }) =>
     request<ProjectInfo>('PATCH', proj(projectId), { body }),
-  listMembers: (projectId: string, query: { limit: number; offset: number }, signal?: AbortSignal) =>
+  listMembers: (projectId: string, query: { limit: number; offset: number; sort?: string; order?: 'asc' | 'desc' }, signal?: AbortSignal) =>
     request<Paged<Member>>('GET', `${proj(projectId)}/members`, { query, ...sig(signal) }),
   addMember: (projectId: string, body: { email: string; roleId: string }) =>
     request<unknown>('POST', `${proj(projectId)}/members`, { body }),
@@ -410,9 +410,9 @@ export const api = {
     request<ProjectKey & { key: string }>('POST', `${proj(projectId)}/api-keys`, { body }),
   revokeProjectKey: (projectId: string, keyId: string) =>
     request<ProjectKey>('DELETE', `${proj(projectId)}/api-keys/${encodeURIComponent(keyId)}`),
-  projectAudit: (projectId: string, query: { limit: number; offset: number; action?: string }, signal?: AbortSignal) =>
+  projectAudit: (projectId: string, query: AuditQuery, signal?: AbortSignal) =>
     request<Paged<AuditEntry>>('GET', `${proj(projectId)}/audit`, { query, ...sig(signal) }),
-  globalAudit: (query: { limit: number; offset: number; action?: string }, signal?: AbortSignal) =>
+  globalAudit: (query: AuditQuery, signal?: AbortSignal) =>
     request<Paged<AuditEntry>>('GET', '/admin/audit', { query, ...sig(signal) }),
   listGlobalRoles: (signal?: AbortSignal) => request<{ items: AccessRole[] }>('GET', '/admin/roles', sig(signal)),
   getUserAccess: (userId: string, signal?: AbortSignal) =>
@@ -421,7 +421,7 @@ export const api = {
     request<unknown>('PUT', `/admin/users/${encodeURIComponent(userId)}/global-roles`, { body: { roleIds } }),
 
   // ---- groups (guilds, clans) ----
-  listGroups: (gameId: string, query: { kind?: string; search?: string; limit: number; offset: number }, signal?: AbortSignal) =>
+  listGroups: (gameId: string, query: { kind?: string; search?: string; limit: number; offset: number; sort?: string; order?: 'asc' | 'desc' }, signal?: AbortSignal) =>
     request<Paged<Group>>('GET', `${game(gameId)}/groups`, { query, ...sig(signal) }),
   groupLeaderboard: (
     gameId: string,
@@ -453,7 +453,7 @@ export const api = {
     request<unknown>('POST', `${grp(gameId, groupId)}/inventory/${encodeURIComponent(itemKey)}/adjust`, { body: { delta }, idempotencyKey }),
 
   // ---- RAP (recent average price) ----
-  listRap: (gameId: string, query: { sort: 'rap' | 'volume' | 'recent'; limit: number; offset: number }, signal?: AbortSignal) =>
+  listRap: (gameId: string, query: { sort: RapSort; order: 'asc' | 'desc'; limit: number; offset: number }, signal?: AbortSignal) =>
     request<Paged<RapItem>>('GET', `${game(gameId)}/rap`, { query, ...sig(signal) }),
   rapHistory: (gameId: string, itemKey: string, days: number, signal?: AbortSignal) =>
     request<RapDay[]>('GET', `${rap_(gameId, itemKey)}/history`, { query: { days }, ...sig(signal) }),
@@ -627,6 +627,7 @@ export interface ImageInfo {
   createdAt: string;
   expiresAt: string | null;
 }
+export type RapSort = 'item' | 'rap' | 'lastPrice' | 'sales' | 'volume' | 'recent';
 export interface ImageSettings {
   requireApproval: boolean;
   maxSize: number;
@@ -651,10 +652,14 @@ const funnel_ = (gameId: string, funnelName: string) => `${game(gameId)}/funnels
 // ---- shapes ----
 // A type alias, not an interface, on purpose: only aliases get an implicit index signature, so
 // only these satisfy the Record<string, …> that withQuery() takes.
+export type AuditQuery = { limit: number; offset: number; action?: string; sort?: string; order?: 'asc' | 'desc' };
 export type ListQuery = {
   q?: string;
   limit: number;
   offset: number;
+  /** Column to sort by (see each list) and direction. */
+  sort?: string;
+  order?: 'asc' | 'desc';
 };
 
 export interface Paged<T> {

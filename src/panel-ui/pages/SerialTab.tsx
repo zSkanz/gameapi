@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Flame, Hash, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { api, errorMessage, newIdempotencyKey, type SerialRow } from '../api';
 import { useAsync } from '../useAsync';
+import { SortTh, useSort } from '../sort';
 import {
   Alert,
   ConfirmModal,
@@ -28,13 +29,14 @@ export function SerialTab() {
 
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<'key' | 'next' | 'issued' | 'remaining' | 'start' | 'max' | 'stock' | 'state'>('key', 'asc', () => setOffset(0));
   const [creating, setCreating] = useState(false);
   const [action, setAction] = useState<{ kind: RowAction; row: SerialRow } | null>(null);
 
   // GET /serial takes no `q` — the contract has includeDeleted/limit/offset only.
   const serial = useAsync(
-    (signal) => api.listSerial(gameId, { limit: LIMIT, offset, includeDeleted }, signal),
-    [gameId, includeDeleted, offset],
+    (signal) => api.listSerial(gameId, { limit: LIMIT, offset, includeDeleted, ...sort }, signal),
+    [gameId, includeDeleted, offset, sort.sort, sort.order],
   );
 
   function done() {
@@ -88,14 +90,14 @@ export function SerialTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Serial key</th>
-                    <th className="num">Next</th>
-                    <th className="num">Issued</th>
-                    <th className="num">Remaining</th>
-                    <th className="num">Start</th>
-                    <th className="num">Max</th>
-                    <th>Linked stock</th>
-                    <th>State</th>
+                    <SortTh label="Serial key" k="key" text state={sort} onSort={onSort} />
+                    <SortTh label="Next" k="next" num state={sort} onSort={onSort} />
+                    <SortTh label="Issued" k="issued" num state={sort} onSort={onSort} />
+                    <SortTh label="Remaining" k="remaining" num state={sort} onSort={onSort} />
+                    <SortTh label="Start" k="start" num state={sort} onSort={onSort} />
+                    <SortTh label="Max" k="max" num state={sort} onSort={onSort} />
+                    <SortTh label="Linked stock" k="stock" text state={sort} onSort={onSort} />
+                    <SortTh label="State" k="state" text state={sort} onSort={onSort} />
                     <th className="actions">Actions</th>
                   </tr>
                 </thead>

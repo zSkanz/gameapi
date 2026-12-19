@@ -37,8 +37,8 @@ export function registerPanelStockRoutes(app: FastifyInstance, repo: StockReposi
 
   app.get('/games/:gameId/stock', read, async (req) => {
     const { gameId } = GameParams.parse(req.params);
-    const { q, includeDeleted, limit, offset } = PanelStockListQuery.parse(req.query);
-    const { items, total } = await repo.list(gameId, limit, offset, includeDeleted);
+    const { q, includeDeleted, limit, offset, sort, order } = PanelStockListQuery.parse(req.query);
+    const { items, total } = await repo.list(gameId, limit, offset, includeDeleted, { sort, order });
     // Filtered in memory: the page is already bounded at 1000 rows, and pushing ILIKE into the
     // query would cost a second count for `total` to stay honest.
     const filtered = q ? items.filter((i) => i.stockKey.toLowerCase().includes(q.toLowerCase())) : items;

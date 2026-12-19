@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sortFields } from '../../core/http/sorting';
 import { GAME_ID_REGEX, STOCK_KEY_REGEX, MAX_STOCK } from '../../core/constants';
 
 /** Permissions a group role can hold. '*' = every one (the leader role). */
@@ -64,7 +65,9 @@ export const CreateGroupBody = z
     message: 'defaultRoleId must be one of roles',
   });
 
+export const GROUP_SORTS = ['group', 'kind', 'members', 'leader', 'created'] as const;
 export const ListGroupsQuery = z.object({
+  ...sortFields(GROUP_SORTS),
   kind: Kind.optional(),
   search: z.string().trim().min(1).max(64).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

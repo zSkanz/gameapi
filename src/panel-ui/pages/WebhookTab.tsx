@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Bell, BellOff, Link2, Send, Split, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { api, errorMessage, type WebhookChannelInfo, type WebhookRoute } from '../api';
+import { SortTh, at, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { Alert, CollapsibleCard, ConfirmModal, DeliveryBadge, ErrorState, FormDialog, IconBtn, LoadingState, Spinner, TimeCell, useSubmit, useToast } from '../ui';
 import type { GameContext } from './GameDetail';
@@ -216,6 +217,15 @@ function ChannelRouting({
   const [editing, setEditing] = useState<WebhookChannelInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const byChannel = new Map(routes.map((r) => [r.channel, r]));
+  const [sort, onSort] = useSort<'messages' | 'goesTo' | 'lastDelivery'>('messages', 'asc');
+  const sortedChannels = sortRows(channels, sort, {
+    messages: (c) => c.label,
+    goesTo: (c) => {
+      const r = byChannel.get(c.channel);
+      return !r ? 'Main webhook' : r.mode === 'muted' ? 'Muted' : `Own channel ${r.url}`;
+    },
+    lastDelivery: (c) => at(byChannel.get(c.channel)?.lastAttemptAt),
+  });
 
   async function run(channel: string, fn: () => Promise<unknown>, done: string) {
     setBusy(channel);
@@ -260,14 +270,14 @@ function ChannelRouting({
           <table className="table">
             <thead>
               <tr>
-                <th>Messages</th>
-                <th>Goes to</th>
-                <th>Last delivery</th>
+                <SortTh label="Messages" k="messages" text state={sort} onSort={onSort} />
+                <SortTh label="Goes to" k="goesTo" text state={sort} onSort={onSort} />
+                <SortTh label="Last delivery" k="lastDelivery" state={sort} onSort={onSort} />
                 {canManage ? <th className="actions" /> : null}
               </tr>
             </thead>
             <tbody>
-              {channels.map((c) => {
+              {sortedChannels.map((c) => {
                 const r = byChannel.get(c.channel);
                 return (
                   <tr key={c.channel}>

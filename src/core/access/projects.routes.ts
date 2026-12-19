@@ -1,4 +1,19 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { orderBy, type SortColumns } from '../http/sorting';
+
+const MEMBER_COLUMNS: SortColumns<'person' | 'role' | 'status' | 'joined'> = {
+  person: ["lower(COALESCE(NULLIF(u.name, ''), u.email))", 'asc'],
+  role: ['lower(ro.name)', 'asc'],
+  status: ['u.status', 'asc'],
+  joined: ['m.created_at', 'desc'],
+};
+const AUDIT_COLUMNS: SortColumns<'when' | 'action' | 'who' | 'project' | 'target'> = {
+  when: ['id', 'desc'],
+  action: ['action', 'asc'],
+  who: ['lower(COALESCE(actor_label, actor_id))', 'asc'],
+  project: ['project_id', 'asc'],
+  target: ["lower(COALESCE(target_type, '') || ':' || COALESCE(target_id, ''))", 'asc'],
+};
 import { ok } from '../http/envelope';
 import { ListQuery, parseBody, parseInput } from '../http/validation';
 import { requireGlobal, requireProject } from '../http/guards';
@@ -12,6 +27,7 @@ import { toApiKey, toAudit, toGame, toProject, toUser } from './mappers';
 import {
   AddMemberBody,
   AuditQuery,
+  MemberListQuery,
   CreateApiKeyBody,
   CreateGameBody,
   CreateProjectBody,
@@ -236,12 +252,12 @@ export function registerProjectRoutes(app: FastifyInstance, base = '/v1'): void 
     { preHandler: [requireProject('members:read')], config: { docs: { group: 'Members', summary: 'List the people in the project with their role, paginated.' } } },
     async (req) => {
       const { projectId } = parseInput(ProjectParams, req.params);
-      const { limit, offset } = parseInput(ListQuery, req.query);
+      const { limit, offset, sort, order } = parseInput(MemberListQuery, req.query);
       const { rows, total } = await paginate(
         app.pg,
         `SELECT u.*, m.role_id, ro.name AS role_name, m.created_at AS joined_at, COUNT(*) OVER() AS total
          FROM project_member m JOIN app_user u ON u.user_id = m.user_id JOIN role ro ON ro.role_id = m.role_id
-         WHERE m.project_id = $1 ORDER BY lower(u.email) LIMIT $2 OFFSET $3`,
+         WHERE m.project_id = $1 ORDER BY ${orderBy(MEMBER_COLUMNS, { sort, order }, 'person', 'u.user_id')} LIMIT $2 OFFSET $3`,
         `SELECT COUNT(*) FROM project_member WHERE project_id = $1`,
         [projectId],
         limit,
@@ -405,7 +421,7 @@ export function registerProjectRoutes(app: FastifyInstance, base = '/v1'): void 
 
   // ------------------------------------------------------------------ audit
   const auditList = async (req: FastifyRequest, projectId: string | null) => {
-    const { limit, offset, action } = parseInput(AuditQuery, req.query);
+    const { limit, offset, action, sort, order } = parseInput(AuditQuery, req.query);
     const conds: string[] = [];
     const params: unknown[] = [];
     if (projectId) conds.push(`project_id = $${params.push(projectId)}`);
@@ -414,7 +430,7 @@ export function registerProjectRoutes(app: FastifyInstance, base = '/v1'): void 
     const n = params.length;
     const { rows, total } = await paginate(
       app.pg,
-      `SELECT *, COUNT(*) OVER() AS total FROM audit_log ${where} ORDER BY id DESC LIMIT $${n + 1} OFFSET $${n + 2}`,
+      `SELECT *, COUNT(*) OVER() AS total FROM audit_log ${where} ORDER BY ${orderBy(AUDIT_COLUMNS, { sort, order }, 'when', 'id DESC')} LIMIT $${n + 1} OFFSET $${n + 2}`,
       `SELECT COUNT(*) FROM audit_log ${where}`,
       params,
       limit,

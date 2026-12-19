@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sortFields } from '../../core/http/sorting';
 import { GAME_ID_REGEX, STOCK_KEY_REGEX } from '../../core/constants';
 
 /** Weight of each sale: the RAP moves this fraction of the way toward the sale price. */
@@ -24,8 +25,9 @@ export const SetRapBody = z.object({ rap: z.number().min(0).max(MAX_PRICE) }).st
 
 export const BatchBody = z.object({ itemKeys: z.array(ItemKey).min(1).max(500) }).strict();
 
+export const RAP_SORTS = ['item', 'rap', 'lastPrice', 'sales', 'volume', 'recent'] as const;
 export const ListRapQuery = z.object({
-  sort: z.enum(['rap', 'volume', 'recent']).default('rap'),
+  ...sortFields(RAP_SORTS),
   limit: z.coerce.number().int().min(1).max(1000).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });

@@ -2596,3 +2596,47 @@ dialog:focus-visible {
   color: #fff;
   font-weight: 500;
 }
+
+/* Sortable table headers: every column header is a sort button. */
+.table th.th-sortable {
+  padding: 0;
+}
+.th-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 40px;
+  padding: 0 var(--sp-5);
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.th-sortable.num .th-sort-btn {
+  justify-content: flex-end;
+}
+.th-sort-btn svg {
+  opacity: 0.35;
+  flex: none;
+}
+.th-sort-btn:hover {
+  color: var(--fg);
+}
+.th-sort-btn:hover svg,
+.th-sort-btn.is-active svg {
+  opacity: 1;
+}
+.th-sort-btn.is-active {
+  color: var(--fg);
+}
+.th-sort-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.sort-hint {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}

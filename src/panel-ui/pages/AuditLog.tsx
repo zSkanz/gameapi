@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type AuditEntry, type Paged } from '../api';
+import { api, type AuditEntry, type AuditQuery, type Paged } from '../api';
+import { SortTh, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { useDebounced } from '../useDebounced';
 import { EmptyState, ErrorState, LoadingState, PageHeader, Pager, SearchInput, TimeCell, relTime } from '../ui';
@@ -46,15 +47,16 @@ export function AuditTable({
   load,
   showProject,
 }: {
-  load: (q: { limit: number; offset: number; action?: string }, signal: AbortSignal) => Promise<Paged<AuditEntry>>;
+  load: (q: AuditQuery, signal: AbortSignal) => Promise<Paged<AuditEntry>>;
   showProject?: boolean;
 }) {
   const [action, setAction] = useState('');
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<'when' | 'action' | 'who' | 'project' | 'target'>('when', 'desc', () => setOffset(0));
   const filter = useDebounced(action.trim(), 300);
   const audit = useAsync(
-    (signal) => load({ limit: LIMIT, offset, ...(filter ? { action: filter } : {}) }, signal),
-    [filter, offset],
+    (signal) => load({ limit: LIMIT, offset, ...sort, ...(filter ? { action: filter } : {}) }, signal),
+    [filter, offset, sort.sort, sort.order],
   );
 
   return (
@@ -75,11 +77,11 @@ export function AuditTable({
               <table className="table">
                 <thead>
                   <tr>
-                    <th>When</th>
-                    <th>Action</th>
-                    <th>Who</th>
-                    {showProject ? <th>Project</th> : null}
-                    <th>Target</th>
+                    <SortTh label="When" k="when" state={sort} onSort={onSort} />
+                    <SortTh label="Action" k="action" text state={sort} onSort={onSort} />
+                    <SortTh label="Who" k="who" text state={sort} onSort={onSort} />
+                    {showProject ? <SortTh label="Project" k="project" text state={sort} onSort={onSort} /> : null}
+                    <SortTh label="Target" k="target" text state={sort} onSort={onSort} />
                     <th>Details</th>
                   </tr>
                 </thead>

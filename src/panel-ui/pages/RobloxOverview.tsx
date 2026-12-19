@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { api, type RobloxExperience } from '../api';
+import { SortTh, at, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { Alert, CollapsibleCard, ErrorState, LoadingState, Spinner, TimeCell, num } from '../ui';
 
@@ -60,6 +61,8 @@ export function ExperienceView({
   note?: ReactNode;
 }) {
   const u = d.universe;
+  const [bSort, onBSort] = useSort<'badge' | 'status' | 'awarded' | 'pastDay' | 'created'>('awarded', 'desc');
+  const [pSort, onPSort] = useSort<'pass' | 'price' | 'id' | 'updated'>('price', 'desc');
 
   return (
     <>
@@ -125,15 +128,15 @@ export function ExperienceView({
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Badge</th>
-                    <th>Status</th>
-                    <th className="num">Awarded</th>
-                    <th className="num">Past day</th>
-                    <th>Created</th>
+                    <SortTh label="Badge" k="badge" text state={bSort} onSort={onBSort} />
+                    <SortTh label="Status" k="status" text state={bSort} onSort={onBSort} />
+                    <SortTh label="Awarded" k="awarded" num state={bSort} onSort={onBSort} />
+                    <SortTh label="Past day" k="pastDay" num state={bSort} onSort={onBSort} />
+                    <SortTh label="Created" k="created" state={bSort} onSort={onBSort} />
                   </tr>
                 </thead>
                 <tbody>
-                  {d.badges.items.map((b) => (
+                  {sortRows(d.badges.items, bSort, { badge: (x) => x.name, status: (x) => (x.enabled ? 'enabled' : 'disabled'), awarded: (x) => x.awardedCount, pastDay: (x) => x.pastDayAwardedCount, created: (x) => at(x.createdAt) }).map((b) => (
                     <tr key={b.badgeId}>
                       <td>
                         <Named iconUrl={b.iconUrl} name={b.name} sub={b.description} />
@@ -165,14 +168,14 @@ export function ExperienceView({
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Game pass</th>
-                    <th className="num">Price</th>
-                    <th className="num">ID</th>
-                    <th>Updated</th>
+                    <SortTh label="Game pass" k="pass" text state={pSort} onSort={onPSort} />
+                    <SortTh label="Price" k="price" num state={pSort} onSort={onPSort} />
+                    <SortTh label="ID" k="id" num state={pSort} onSort={onPSort} />
+                    <SortTh label="Updated" k="updated" state={pSort} onSort={onPSort} />
                   </tr>
                 </thead>
                 <tbody>
-                  {d.gamePasses.items.map((p) => (
+                  {sortRows(d.gamePasses.items, pSort, { pass: (x) => x.name, price: (x) => x.price, id: (x) => Number(x.gamePassId), updated: (x) => at(x.updatedAt) }).map((p) => (
                     <tr key={p.gamePassId}>
                       <td>
                         <Named iconUrl={p.iconUrl} name={p.name} sub={p.description} />

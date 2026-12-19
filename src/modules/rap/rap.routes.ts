@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { sortDoc } from '../../core/http/sorting';
 import { ok } from '../../core/http/envelope';
 import { parseBody, parseInput } from '../../core/http/validation';
 import { requireGame, requireIdempotencyKey } from '../../core/http/guards';
@@ -93,7 +94,7 @@ export function registerRapRoutes(app: FastifyInstance, repo: RapRepository): vo
       config: {
         docs: {
           group: 'RAP',
-          summary: 'List items by RAP (default), volume or most recent sale. Query: ?sort=rap|volume|recent&limit=100&offset=0.',
+          summary: `List items. ${sortDoc(S.RAP_SORTS, 'rap')} volume = units traded, recent = last sale. Paging: ?limit=100&offset=0.`,
           params: { gameId: P.gameId },
           responseExample: { total: 1, limit: 100, offset: 0, items: [ITEM] },
         },
@@ -102,7 +103,7 @@ export function registerRapRoutes(app: FastifyInstance, repo: RapRepository): vo
     async (req) => {
       const { gameId } = parseInput(S.GameParams, req.params);
       const q = parseInput(S.ListRapQuery, req.query);
-      const { items, total } = await repo.list(gameId, q.sort, q.limit, q.offset);
+      const { items, total } = await repo.list(gameId, q, q.limit, q.offset);
       return ok({ total, limit: q.limit, offset: q.offset, items }, req.id);
     },
   );

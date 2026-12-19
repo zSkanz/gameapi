@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Coins, Crown, Package, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import { api, errorMessage, newIdempotencyKey, type Group, type GroupDetail, type GroupLeaderboard, type Paged } from '../api';
 import { useAsync } from '../useAsync';
+import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useDebounced } from '../useDebounced';
 import {
   ConfirmModal,
@@ -33,6 +34,8 @@ export function GroupsTab() {
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [by, setBy] = useState('');
+  const [sort, onSort] = useSort<'group' | 'kind' | 'members' | 'leader' | 'created'>('created', 'desc', () => setOffset(0));
+  const [boardSort, onBoardSort] = useSort<'value'>('value', 'desc', () => setOffset(0));
   const q = useDebounced(search.trim(), 250);
   const k = useDebounced(kind.trim(), 250);
   const b = useDebounced(by.trim(), 400);
@@ -40,9 +43,9 @@ export function GroupsTab() {
   const groups = useAsync<Paged<Group> | GroupLeaderboard>(
     (signal) =>
       b
-        ? api.groupLeaderboard(gameId, { by: b, ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), limit: LIMIT, offset }, signal)
-        : api.listGroups(gameId, { ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), limit: LIMIT, offset }, signal),
-    [gameId, q, k, b, offset],
+        ? api.groupLeaderboard(gameId, { by: b, ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), order: boardSort.order, limit: LIMIT, offset }, signal)
+        : api.listGroups(gameId, { ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), ...sort, limit: LIMIT, offset }, signal),
+    [gameId, q, k, b, offset, sort.sort, sort.order, boardSort.order],
   );
   const isBoard = (d: Paged<Group> | GroupLeaderboard): d is GroupLeaderboard => 'by' in d;
   const board = b && groups.data && isBoard(groups.data) ? groups.data : null;
@@ -91,10 +94,10 @@ export function GroupsTab() {
                 <table className="table">
                   <thead>
                     <tr>
-                      <th className="num" style={{ width: 64 }}>Rank</th>
+                      <SortTh label="Rank" k="value" num state={{ sort: 'value', order: boardSort.order === 'desc' ? 'asc' : 'desc' }} onSort={() => onBoardSort('value', 'desc')} style={{ width: 80 }} />
                       <th>Group</th>
                       <th>Kind</th>
-                      <th className="num">{board.by}</th>
+                      <SortTh label={board.by} k="value" num state={boardSort} onSort={onBoardSort} />
                       <th className="num">Members</th>
                       <th>Leader</th>
                     </tr>
@@ -130,11 +133,11 @@ export function GroupsTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Group</th>
-                    <th>Kind</th>
-                    <th className="num">Members</th>
-                    <th>Leader</th>
-                    <th>Created</th>
+                    <SortTh label="Group" k="group" text state={sort} onSort={onSort} />
+                    <SortTh label="Kind" k="kind" text state={sort} onSort={onSort} />
+                    <SortTh label="Members" k="members" num state={sort} onSort={onSort} />
+                    <SortTh label="Leader" k="leader" text state={sort} onSort={onSort} />
+                    <SortTh label="Created" k="created" state={sort} onSort={onSort} />
                   </tr>
                 </thead>
                 <tbody>
@@ -261,6 +264,10 @@ function GroupDialog({
     (signal) => (view === 'inventory' ? api.groupInventory(gameId, groupId, { limit: 100, offset: 0 }, signal) : Promise.resolve(null)),
     [gameId, groupId, view],
   );
+  const [mSort, onMSort] = useSort<'player' | 'role' | 'joined'>('role', 'desc');
+  const sortedMembers = useSortedRows(members.data?.items, mSort, { player: (m) => m.playerId, role: (m) => m.rank, joined: (m) => at(m.joinedAt) });
+  const [iSort, onISort] = useSort<'item' | 'quantity'>('item', 'asc');
+  const sortedInventory = useSortedRows(inventory.data?.items, iSort, { item: (i) => i.itemKey, quantity: (i) => i.quantity });
 
   function refresh() {
     group.reload();
@@ -332,14 +339,14 @@ function GroupDialog({
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>Player</th>
-                          <th>Role</th>
-                          <th>Joined</th>
+                          <SortTh label="Player" k="player" text state={mSort} onSort={onMSort} />
+                          <SortTh label="Role" k="role" state={mSort} onSort={onMSort} />
+                          <SortTh label="Joined" k="joined" state={mSort} onSort={onMSort} />
                           {canWrite ? <th className="actions" /> : null}
                         </tr>
                       </thead>
                       <tbody>
-                        {(members.data?.items ?? []).map((m) => (
+                        {sortedMembers.map((m) => (
                           <tr key={m.playerId}>
                             <td className="mono">
                               {m.playerId} {m.isLeader ? <Crown size={12} style={{ color: 'var(--warn)', verticalAlign: -1 }} /> : null}
@@ -399,12 +406,12 @@ function GroupDialog({
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>Item</th>
-                          <th className="num">Quantity</th>
+                          <SortTh label="Item" k="item" text state={iSort} onSort={onISort} />
+                          <SortTh label="Quantity" k="quantity" num state={iSort} onSort={onISort} />
                         </tr>
                       </thead>
                       <tbody>
-                        {inventory.data.items.map((i) => (
+                        {sortedInventory.map((i) => (
                           <tr key={i.itemKey}>
                             <td className="cell-key">{i.itemKey}</td>
                             <td className="num">{num(i.quantity)}</td>

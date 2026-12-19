@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BadgeCheck, ExternalLink, Search } from 'lucide-react';
 import { api, isApiError, type RobloxGroup, type RobloxUserLookup } from '../api';
+import { SortTh, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { Alert, EmptyState, ErrorState, LoadingState, TimeCell, num } from '../ui';
 import { ExperienceView, StaleNote, Stat } from './RobloxOverview';
@@ -130,6 +131,7 @@ function Missing({ msg }: { msg: string }) {
 
 function UserResult({ q, go }: { q: string; go: Go }) {
   const r = useLookup((signal) => api.lookupRobloxUser(q, signal), [q]);
+  const [sort, onSort] = useSort<'group' | 'role' | 'rank' | 'members'>('rank', 'desc');
   if (r.loading && !r.data) return <LoadingState label="Asking Roblox…" />;
   if (r.notFound) return <Missing msg={r.error instanceof Error ? r.error.message : 'No such user.'} />;
   if (r.error || !r.data) return <ErrorState error={r.error} retry={r.reload} />;
@@ -183,15 +185,14 @@ function UserResult({ q, go }: { q: string; go: Go }) {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Group</th>
-                    <th>Role</th>
-                    <th className="num">Rank</th>
-                    <th className="num">Members</th>
+                    <SortTh label="Group" k="group" text state={sort} onSort={onSort} />
+                    <SortTh label="Role" k="role" text state={sort} onSort={onSort} />
+                    <SortTh label="Rank" k="rank" num state={sort} onSort={onSort} />
+                    <SortTh label="Members" k="members" num state={sort} onSort={onSort} />
                   </tr>
                 </thead>
                 <tbody>
-                  {[...groups]
-                    .sort((a, b) => b.role.rank - a.role.rank || b.memberCount - a.memberCount)
+                  {sortRows(groups, sort, { group: (g) => g.name, role: (g) => g.role.name, rank: (g) => g.role.rank, members: (g) => g.memberCount })
                     .map((g) => (
                       <tr key={g.groupId}>
                         <td>
@@ -227,6 +228,7 @@ function groupIdFrom(q: string): string | null {
 function GroupResult({ q, go }: { q: string; go: Go }) {
   const id = groupIdFrom(q);
   const r = useLookup((signal) => (id ? api.getRobloxGroup(id, signal) : Promise.resolve(null)), [id]);
+  const [rSort, onRSort] = useSort<'rank' | 'role' | 'members' | 'roleId'>('rank', 'desc');
   if (!id) return <Missing msg="That is not a group ID or a group link." />;
   if (r.loading && !r.data) return <LoadingState label="Asking Roblox…" />;
   if (r.notFound) return <Missing msg={`Roblox has no group with ID ${id}.`} />;
@@ -298,14 +300,14 @@ function GroupResult({ q, go }: { q: string; go: Go }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th className="num">Rank</th>
-                  <th>Role</th>
-                  <th className="num">Members</th>
-                  <th className="num">Role ID</th>
+                  <SortTh label="Rank" k="rank" num state={rSort} onSort={onRSort} />
+                  <SortTh label="Role" k="role" text state={rSort} onSort={onRSort} />
+                  <SortTh label="Members" k="members" num state={rSort} onSort={onRSort} />
+                  <SortTh label="Role ID" k="roleId" num state={rSort} onSort={onRSort} />
                 </tr>
               </thead>
               <tbody>
-                {[...g.roles].reverse().map((role) => (
+                {sortRows(g.roles, rSort, { rank: (x) => x.rank, role: (x) => x.name, members: (x) => x.memberCount, roleId: (x) => Number(x.roleId) }).map((role) => (
                   <tr key={role.roleId}>
                     <td className="num">{role.rank}</td>
                     <td className="cell-strong">{role.name}</td>

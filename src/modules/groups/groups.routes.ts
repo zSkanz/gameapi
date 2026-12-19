@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from 'fastify';
+import { sortDoc } from '../../core/http/sorting';
 import { z } from 'zod';
 import { ok } from '../../core/http/envelope';
 import { ListQuery, parseBody, parseInput } from '../../core/http/validation';
@@ -131,7 +132,7 @@ export function registerGroupRoutes(app: FastifyInstance, repo: GroupsRepository
     {
       preHandler: read,
       config: doc({
-        summary: 'List groups, newest first. Query: ?kind=guild&search=nig&limit=50&offset=0 (search matches the start of the name).',
+        summary: `List groups, newest first. Query: ?kind=guild&search=nig&limit=50&offset=0 (search matches the start of the name). ${sortDoc(S.GROUP_SORTS, 'created')}`,
         params: { gameId: P.gameId },
         responseExample: { total: 1, limit: 50, offset: 0, items: [{ ...GROUP_EXAMPLE, roles: undefined, balances: undefined }] },
       }),

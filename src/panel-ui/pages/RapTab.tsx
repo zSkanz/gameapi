@@ -1,33 +1,27 @@
 import { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Gauge, ShoppingCart, TrendingUp } from 'lucide-react';
-import { api, newIdempotencyKey, type RapDay, type RapItem } from '../api';
+import { api, newIdempotencyKey, type RapDay, type RapItem, type RapSort } from '../api';
+import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAsync } from '../useAsync';
 import { EmptyState, ErrorState, FormDialog, LoadingState, Modal, Pager, TimeCell, num, relTime, useSubmit, useToast } from '../ui';
 import type { GameContext } from './GameDetail';
 
 const LIMIT = 50;
-type Sort = 'rap' | 'volume' | 'recent';
 
 /** Recent Average Price: every recorded sale moves an item's RAP 10% toward the sale price. */
 export function RapTab() {
   const { gameId, can } = useOutletContext<GameContext>();
-  const [sort, setSort] = useState<Sort>('rap');
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<RapSort>('rap', 'desc', () => setOffset(0));
   const [open, setOpen] = useState<string | null>(null);
   const [selling, setSelling] = useState<string | null | ''>(null);
-  const items = useAsync((signal) => api.listRap(gameId, { sort, limit: LIMIT, offset }, signal), [gameId, sort, offset]);
+  const items = useAsync((signal) => api.listRap(gameId, { ...sort, limit: LIMIT, offset }, signal), [gameId, sort.sort, sort.order, offset]);
 
   return (
     <div className="stack">
       <div className="row row-wrap">
-        <div className="seg" role="group" aria-label="Sort">
-          {(['rap', 'volume', 'recent'] as const).map((s) => (
-            <button key={s} type="button" className="seg-btn" aria-pressed={sort === s} onClick={() => { setSort(s); setOffset(0); }}>
-              {s === 'rap' ? 'Highest RAP' : s === 'volume' ? 'Most traded' : 'Latest sale'}
-            </button>
-          ))}
-        </div>
+        <span className="sort-hint">Click a column title to sort by it: highest RAP, latest sale, most traded… Click again to reverse.</span>
         <div className="spacer" />
         {can.rapWrite ? (
           <button className="btn btn-primary" onClick={() => setSelling('')}>
@@ -50,12 +44,12 @@ export function RapTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Item</th>
-                    <th className="num">RAP</th>
-                    <th className="num">Last price</th>
-                    <th className="num">Sales</th>
-                    <th className="num">Units traded</th>
-                    <th>Last sale</th>
+                    <SortTh label="Item" k="item" text state={sort} onSort={onSort} />
+                    <SortTh label="RAP" k="rap" num state={sort} onSort={onSort} />
+                    <SortTh label="Last price" k="lastPrice" num state={sort} onSort={onSort} />
+                    <SortTh label="Sales" k="sales" num state={sort} onSort={onSort} />
+                    <SortTh label="Units traded" k="volume" num state={sort} onSort={onSort} />
+                    <SortTh label="Last sale" k="recent" state={sort} onSort={onSort} />
                   </tr>
                 </thead>
                 <tbody>
@@ -138,6 +132,14 @@ function RapItemDialog({
   const [setting, setSetting] = useState(false);
   const history = useAsync((signal) => api.rapHistory(gameId, itemKey, days, signal), [gameId, itemKey, days]);
   const sales = useAsync((signal) => api.rapSales(gameId, itemKey, 20, signal), [gameId, itemKey]);
+  const [sSort, onSSort] = useSort<'when' | 'price' | 'qty' | 'rapAfter' | 'seller'>('when', 'desc');
+  const sortedSales = useSortedRows(sales.data, sSort, {
+    when: (s) => at(s.at),
+    price: (s) => s.price,
+    qty: (s) => s.quantity,
+    rapAfter: (s) => s.rapAfter,
+    seller: (s) => s.sellerId,
+  });
   const last = history.data?.[history.data.length - 1];
 
   return (
@@ -198,15 +200,15 @@ function RapItemDialog({
               <table className="table">
                 <thead>
                   <tr>
-                    <th>When</th>
-                    <th className="num">Price</th>
-                    <th className="num">Qty</th>
-                    <th className="num">RAP after</th>
-                    <th>Seller → buyer</th>
+                    <SortTh label="When" k="when" state={sSort} onSort={onSSort} />
+                    <SortTh label="Price" k="price" num state={sSort} onSort={onSSort} />
+                    <SortTh label="Qty" k="qty" num state={sSort} onSort={onSSort} />
+                    <SortTh label="RAP after" k="rapAfter" num state={sSort} onSort={onSSort} />
+                    <SortTh label="Seller → buyer" k="seller" text state={sSort} onSort={onSSort} />
                   </tr>
                 </thead>
                 <tbody>
-                  {sales.data.map((s, i) => (
+                  {sortedSales.map((s, i) => (
                     <tr key={i}>
                       <td title={s.at}>{relTime(s.at)}</td>
                       <td className="num">{num(s.price)}</td>

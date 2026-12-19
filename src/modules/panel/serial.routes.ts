@@ -8,7 +8,7 @@ import {
   ConfirmBody,
   CreateSerialBody,
   GameParams,
-  PanelStockListQuery,
+  PanelSerialListQuery,
   SerialParams,
   UpdateSerialBody,
   parseBody,
@@ -34,8 +34,8 @@ export function registerPanelSerialRoutes(app: FastifyInstance, repo: SerialRepo
 
   app.get('/games/:gameId/serial', read, async (req) => {
     const { gameId } = GameParams.parse(req.params);
-    const { q, includeDeleted, limit, offset } = PanelStockListQuery.parse(req.query);
-    const { items, total } = await repo.list(gameId, limit, offset, includeDeleted);
+    const { q, includeDeleted, limit, offset, sort, order } = PanelSerialListQuery.parse(req.query);
+    const { items, total } = await repo.list(gameId, limit, offset, includeDeleted, { sort, order });
     const filtered = q ? items.filter((i) => i.serialKey.toLowerCase().includes(q.toLowerCase())) : items;
     return ok({ gameId, total, limit, offset, items: filtered }, req.id);
   });

@@ -1,4 +1,23 @@
 import type { Pool } from 'pg';
+import { orderBy, type SortColumns, type SortOrder } from '../../core/http/sorting';
+
+type SerialSort = 'key' | 'next' | 'issued' | 'remaining' | 'start' | 'max' | 'stock' | 'state';
+/** remaining = what is left before max, or the linked stock when that is smaller; unlimited last. */
+const SERIAL_COLUMNS: SortColumns<SerialSort> = {
+  key: ['s.serial_key', 'asc'],
+  next: ['s.next_num', 'desc'],
+  issued: ['(s.next_num - s.start_num)', 'desc'],
+  remaining: [
+    `CASE WHEN s.max_num IS NULL AND s.stock_key IS NULL THEN NULL
+          ELSE LEAST(COALESCE(GREATEST(s.max_num - s.next_num + 1, 0)::numeric, 'Infinity'::numeric),
+                     CASE WHEN s.stock_key IS NULL THEN 'Infinity'::numeric ELSE COALESCE(st.current_stock, 0)::numeric END) END`,
+    'desc',
+  ],
+  start: ['s.start_num', 'desc'],
+  max: ['s.max_num', 'desc'],
+  stock: ['s.stock_key', 'asc'],
+  state: ['(s.deleted_at IS NOT NULL)', 'asc'],
+};
 import { Errors } from '../../core/errors/app-error';
 import { MAX_SERIAL } from '../../core/constants';
 import { paginate, withTx, type Queryable } from '../../core/db/tx';
@@ -338,6 +357,7 @@ export class SerialRepository {
     limit: number,
     offset: number,
     includeDeleted = false,
+    sort: { sort?: SerialSort; order?: SortOrder } = {},
   ): Promise<{ items: SerialListItem[]; total: number }> {
     const { rows, total } = await paginate(
       this.pg,
@@ -346,7 +366,7 @@ export class SerialRepository {
        FROM serial s
        LEFT JOIN stock st ON st.game_id = s.game_id AND st.stock_key = s.stock_key AND st.deleted_at IS NULL
        WHERE s.game_id=$1 AND ($2::boolean OR s.deleted_at IS NULL)
-       ORDER BY s.serial_key LIMIT $3 OFFSET $4`,
+       ORDER BY ${orderBy(SERIAL_COLUMNS, sort, 'key', 's.serial_key')} LIMIT $3 OFFSET $4`,
       `SELECT COUNT(*) FROM serial WHERE game_id=$1 AND ($2::boolean OR deleted_at IS NULL)`,
       [gameId, includeDeleted],
       limit,

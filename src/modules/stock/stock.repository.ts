@@ -1,4 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
+import { orderBy, type SortColumns, type SortOrder } from '../../core/http/sorting';
+
+const STOCK_COLUMNS: SortColumns<'key' | 'stock' | 'max' | 'state'> = {
+  key: ['s.stock_key', 'asc'],
+  stock: ['s.current_stock', 'desc'],
+  max: ['s.max_stock', 'desc'],
+  state: ['(s.deleted_at IS NOT NULL)', 'asc'],
+};
 import { Errors } from '../../core/errors/app-error';
 import { paginate, withTx } from '../../core/db/tx';
 import { fingerprint } from '../../core/idempotency/idempotency';
@@ -268,7 +276,10 @@ export class StockRepository {
     limit: number,
     offset: number,
     includeDeleted = false,
+    sort: { sort?: 'key' | 'stock' | 'max' | 'state'; order?: SortOrder } = {},
   ): Promise<{ items: StockListItem[]; total: number }> {
+    const inner = orderBy(STOCK_COLUMNS, sort, 'key', 's.stock_key');
+    const outer = inner.replace(/\bs\./g, 'p.');
     const { rows, total } = await paginate(
       this.pg,
       `SELECT p.stock_key, p.current_stock, p.max_stock, p.deleted_at, p.total,
@@ -277,14 +288,14 @@ export class StockRepository {
          SELECT s.game_id, s.stock_key, s.current_stock, s.max_stock, s.deleted_at, COUNT(*) OVER() AS total
          FROM stock s
          WHERE s.game_id=$1 AND ($2::boolean OR s.deleted_at IS NULL)
-         ORDER BY s.stock_key LIMIT $3 OFFSET $4
+         ORDER BY ${inner} LIMIT $3 OFFSET $4
        ) p
        LEFT JOIN LATERAL (
          SELECT array_agg(x.serial_key ORDER BY x.serial_key) AS keys
          FROM serial x
          WHERE x.game_id = p.game_id AND x.stock_key = p.stock_key AND x.deleted_at IS NULL
        ) ser ON true
-       ORDER BY p.stock_key`,
+       ORDER BY ${outer}`,
       `SELECT COUNT(*) FROM stock WHERE game_id=$1 AND ($2::boolean OR deleted_at IS NULL)`,
       [gameId, includeDeleted],
       limit,

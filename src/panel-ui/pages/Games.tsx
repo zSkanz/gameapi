@@ -4,6 +4,7 @@ import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { api, errorMessage, type Game, type Project } from '../api';
 import { useAuth } from '../auth';
 import { useAsync } from '../useAsync';
+import { SortTh, useSort } from '../sort';
 import { useDebounced } from '../useDebounced';
 import {
   Alert,
@@ -26,14 +27,15 @@ export function Games() {
   const { canCreateProjects } = useAuth();
   const [q, setQ] = useState('');
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<'game' | 'project' | 'status' | 'stockKeys' | 'serials' | 'activeKeys' | 'keyLimit' | 'created'>('project', 'asc', () => setOffset(0));
   const [creating, setCreating] = useState(false);
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [confirm, setConfirm] = useState<{ game: Game; action: 'delete' | 'restore' } | null>(null);
   const search = useDebounced(q, 250);
 
   const games = useAsync(
-    (signal) => api.listGames({ q: search, includeDeleted, limit: LIMIT, offset }, signal),
-    [search, includeDeleted, offset],
+    (signal) => api.listGames({ q: search, includeDeleted, limit: LIMIT, offset, ...sort }, signal),
+    [search, includeDeleted, offset, sort.sort, sort.order],
   );
   const projects = useAsync((signal) => api.listProjects(signal), []);
   const creatableIn = (projects.data?.items ?? []).filter((p) => p.canCreateGames);
@@ -97,14 +99,14 @@ export function Games() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Game</th>
-                    <th>Project</th>
-                    <th>Status</th>
-                    <th className="num">Stock keys</th>
-                    <th className="num">Serials</th>
-                    <th className="num">Active keys</th>
-                    <th className="num">Key limit</th>
-                    <th>Created</th>
+                    <SortTh label="Game" k="game" text state={sort} onSort={onSort} />
+                    <SortTh label="Project" k="project" text state={sort} onSort={onSort} />
+                    <SortTh label="Status" k="status" text state={sort} onSort={onSort} />
+                    <SortTh label="Stock keys" k="stockKeys" num state={sort} onSort={onSort} />
+                    <SortTh label="Serials" k="serials" num state={sort} onSort={onSort} />
+                    <SortTh label="Active keys" k="activeKeys" num state={sort} onSort={onSort} />
+                    <SortTh label="Key limit" k="keyLimit" num state={sort} onSort={onSort} />
+                    <SortTh label="Created" k="created" state={sort} onSort={onSort} />
                     {anyActions ? <th className="actions">Actions</th> : null}
                   </tr>
                 </thead>

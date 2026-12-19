@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Diff, Flame, Minus, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { api, detailList, errorMessage, newIdempotencyKey, type StockRow } from '../api';
 import { useAsync } from '../useAsync';
+import { SortTh, useSort } from '../sort';
 import { useDebounced } from '../useDebounced';
 import {
   Alert,
@@ -32,13 +33,14 @@ export function StockTab() {
   const [q, setQ] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [sort, onSort] = useSort<'key' | 'stock' | 'max' | 'state'>('key', 'asc', () => setOffset(0));
   const [creating, setCreating] = useState(false);
   const [action, setAction] = useState<{ kind: RowAction; row: StockRow } | null>(null);
   const search = useDebounced(q, 250);
 
   const stock = useAsync(
-    (signal) => api.listStock(gameId, { q: search, includeDeleted, limit: LIMIT, offset }, signal),
-    [gameId, search, includeDeleted, offset],
+    (signal) => api.listStock(gameId, { q: search, includeDeleted, limit: LIMIT, offset, ...sort }, signal),
+    [gameId, search, includeDeleted, offset, sort.sort, sort.order],
   );
 
   function done() {
@@ -99,11 +101,11 @@ export function StockTab() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Stock key</th>
-                    <th className="num">Stock</th>
-                    <th className="num">Max</th>
+                    <SortTh label="Stock key" k="key" text state={sort} onSort={onSort} />
+                    <SortTh label="Stock" k="stock" num state={sort} onSort={onSort} />
+                    <SortTh label="Max" k="max" num state={sort} onSort={onSort} />
                     <th>Linked serials</th>
-                    <th>State</th>
+                    <SortTh label="State" k="state" text state={sort} onSort={onSort} />
                     <th className="actions">Actions</th>
                   </tr>
                 </thead>

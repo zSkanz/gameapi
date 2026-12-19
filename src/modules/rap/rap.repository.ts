@@ -1,4 +1,6 @@
 import type { Pool } from 'pg';
+import { orderBy, type SortColumns, type SortOrder } from '../../core/http/sorting';
+import type { RAP_SORTS } from './rap.schemas';
 import { Errors } from '../../core/errors/app-error';
 import { paginate } from '../../core/db/tx';
 import { fingerprint } from '../../core/idempotency/idempotency';
@@ -27,6 +29,15 @@ export interface SaleResult {
 type Row = Record<string, any>;
 
 const round = (v: number | null): number | null => (v === null ? null : Math.round(v));
+
+const RAP_COLUMNS: SortColumns<(typeof RAP_SORTS)[number]> = {
+  item: ['item_key', 'asc'],
+  rap: ['rap', 'desc'],
+  lastPrice: ['last_price', 'desc'],
+  sales: ['sales_count', 'desc'],
+  volume: ['volume', 'desc'],
+  recent: ['last_sale_at', 'desc'],
+};
 
 const ITEM_COLS = 'item_key, rap, sales_count, volume, last_price, last_sale_at';
 
@@ -134,11 +145,16 @@ export class RapRepository {
     return out;
   }
 
-  async list(gameId: string, sort: 'rap' | 'volume' | 'recent', limit: number, offset: number): Promise<{ items: RapItem[]; total: number }> {
-    const order = sort === 'rap' ? 'rap DESC NULLS LAST' : sort === 'volume' ? 'volume DESC' : 'last_sale_at DESC NULLS LAST';
+  async list(
+    gameId: string,
+    q: { sort?: (typeof RAP_SORTS)[number]; order?: SortOrder },
+    limit: number,
+    offset: number,
+  ): Promise<{ items: RapItem[]; total: number }> {
+    const order = orderBy(RAP_COLUMNS, q, 'rap', 'item_key');
     const { rows, total } = await paginate(
       this.pg,
-      `SELECT ${ITEM_COLS}, COUNT(*) OVER() AS total FROM rap_item WHERE game_id = $1 ORDER BY ${order}, item_key LIMIT $2 OFFSET $3`,
+      `SELECT ${ITEM_COLS}, COUNT(*) OVER() AS total FROM rap_item WHERE game_id = $1 ORDER BY ${order} LIMIT $2 OFFSET $3`,
       `SELECT count(*) FROM rap_item WHERE game_id = $1`,
       [gameId],
       limit,

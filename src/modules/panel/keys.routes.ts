@@ -1,4 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { orderBy, type SortColumns } from '../../core/http/sorting';
+
+const KEY_COLUMNS: SortColumns<'label' | 'keyId' | 'created' | 'lastUsed' | 'state'> = {
+  label: ['lower(k.name)', 'asc'],
+  keyId: ['k.key_id', 'asc'],
+  created: ['k.created_at', 'desc'],
+  lastUsed: ['k.last_used_at', 'desc'],
+  state: ['(k.revoked_at IS NOT NULL)', 'asc'],
+};
 import { ok } from '../../core/http/envelope';
 import { Errors } from '../../core/errors/app-error';
 import { newApiKey, sha256hex } from '../../core/auth/crypto';
@@ -36,13 +45,13 @@ export function registerPanelKeysRoutes(app: FastifyInstance): void {
 
   app.get('/games/:gameId/keys', { config: session, preHandler: [panelGame('keys:read')] }, async (req) => {
     const { gameId } = GameParams.parse(req.params);
-    const { includeRevoked, limit, offset } = KeyListQuery.parse(req.query);
+    const { includeRevoked, limit, offset, sort, order } = KeyListQuery.parse(req.query);
     const r = await app.pg.query(
       `SELECT k.key_id, k.name, k.permissions, k.game_id, k.created_at, k.last_used_at, k.revoked_at, k.created_by,
               u.email AS created_by_label, COUNT(*) OVER() AS total
        FROM api_key k ${CREATED_BY}
        WHERE k.project_id = $1 AND (k.game_id IS NULL OR k.game_id = $2) AND ($5::boolean OR k.revoked_at IS NULL)
-       ORDER BY k.created_at DESC LIMIT $3 OFFSET $4`,
+       ORDER BY ${orderBy(KEY_COLUMNS, { sort, order }, 'created', 'k.key_id')} LIMIT $3 OFFSET $4`,
       [projectOf(req), gameId, limit, offset, includeRevoked],
     );
     const total = r.rowCount && r.rowCount > 0 ? Number(r.rows[0].total) : 0;

@@ -1,4 +1,14 @@
 import type { Pool, PoolClient } from 'pg';
+import { orderBy, type SortColumns, type SortOrder } from '../../core/http/sorting';
+import type { GROUP_SORTS } from './groups.schemas';
+
+const GROUP_COLUMNS: SortColumns<(typeof GROUP_SORTS)[number]> = {
+  group: ['lower(g.name)', 'asc'],
+  kind: ['g.kind', 'asc'],
+  members: ['g.member_count', 'desc'],
+  leader: ['g.leader_id', 'asc'],
+  created: ['g.created_at', 'desc'],
+};
 import { Errors, type AppError } from '../../core/errors/app-error';
 import { paginate, withTx, type Queryable } from '../../core/db/tx';
 import { fingerprint } from '../../core/idempotency/idempotency';
@@ -263,7 +273,10 @@ export class GroupsRepository {
     return { ...toGroup(r.rows[0]), roles: r.rows[0].roles, balances: r.rows[0].balances };
   }
 
-  async list(gameId: string, q: { kind?: string; search?: string; limit: number; offset: number }): Promise<{ items: Group[]; total: number }> {
+  async list(
+    gameId: string,
+    q: { kind?: string; search?: string; limit: number; offset: number; sort?: (typeof GROUP_SORTS)[number]; order?: SortOrder },
+  ): Promise<{ items: Group[]; total: number }> {
     const where = ['g.game_id = $1'];
     const params: unknown[] = [gameId];
     if (q.kind) {
@@ -279,7 +292,7 @@ export class GroupsRepository {
     const { rows, total } = await paginate(
       this.pg,
       `SELECT ${GROUP_COLS}, COUNT(*) OVER() AS total FROM player_group g WHERE ${w}
-        ORDER BY g.created_at DESC, g.group_id LIMIT $${n + 1} OFFSET $${n + 2}`,
+        ORDER BY ${orderBy(GROUP_COLUMNS, q, 'created', 'g.group_id')} LIMIT $${n + 1} OFFSET $${n + 2}`,
       `SELECT count(*) FROM player_group g WHERE ${w}`,
       params,
       q.limit,

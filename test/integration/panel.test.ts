@@ -138,6 +138,37 @@ describe.skipIf(!DB_URL)('admin panel', () => {
     expect((await panel('GET', '/users', { cookie: memberCookie })).status).toBe(403);
   });
 
+  it('every list sorts by each of its columns, both ways', async () => {
+    for (const [k, n] of [['zeta', 3], ['alpha', 9], ['mid', 1]] as const) {
+      await panel('POST', '/games/g1/stock', { cookie: ownerCookie, idem: idem(), body: { stockKey: `sort-${k}`, stock: n, max: 10 } });
+    }
+    const stockKeys = async (q: string) =>
+      (await panel('GET', `/games/g1/stock?q=sort-&${q}`, { cookie: ownerCookie })).body.data.items.map((i: { stockKey: string }) => i.stockKey);
+    expect(await stockKeys('sort=key')).toEqual(['sort-alpha', 'sort-mid', 'sort-zeta']);
+    expect(await stockKeys('sort=key&order=desc')).toEqual(['sort-zeta', 'sort-mid', 'sort-alpha']);
+    expect(await stockKeys('sort=stock')).toEqual(['sort-alpha', 'sort-zeta', 'sort-mid']);
+    expect(await stockKeys('sort=stock&order=asc')).toEqual(['sort-mid', 'sort-zeta', 'sort-alpha']);
+
+    const lists: [string, string[]][] = [
+      ['/games/g1/stock', ['key', 'stock', 'max', 'state']],
+      ['/games/g1/serial', ['key', 'next', 'issued', 'remaining', 'start', 'max', 'stock', 'state']],
+      ['/games/g1/keys', ['label', 'keyId', 'created', 'lastUsed', 'state']],
+      ['/games', ['game', 'project', 'status', 'stockKeys', 'serials', 'activeKeys', 'keyLimit', 'created']],
+      ['/admin/projects/g1/members', ['person', 'role', 'status', 'joined']],
+      ['/admin/projects/g1/audit', ['when', 'action', 'who', 'project', 'target']],
+      ['/games/g1/groups', ['group', 'kind', 'members', 'leader', 'created']],
+    ];
+    for (const [path, cols] of lists) {
+      for (const col of cols) {
+        for (const order of ['asc', 'desc']) {
+          const r = await panel('GET', `${path}?sort=${col}&order=${order}`, { cookie: ownerCookie });
+          expect(r.status, `${path} ${col} ${order}: ${JSON.stringify(r.body)}`).toBe(200);
+        }
+      }
+      expect((await panel('GET', `${path}?sort=nope`, { cookie: ownerCookie })).status).toBe(400);
+    }
+  });
+
   it('soft delete hides a stock key from the game; restore brings it back; purge frees the name', async () => {
     const c = await panel('POST', '/games/g1/stock', { cookie: ownerCookie, idem: idem(), body: { stockKey: 'crown', stock: 5, max: 5 } });
     expect(c.status, JSON.stringify(c.body)).toBe(201);

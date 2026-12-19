@@ -11,6 +11,7 @@ import {
   type ConfigState,
   type ConfigType,
 } from '../api';
+import { SortTh, at, sortRows, useSort } from '../sort';
 import { JsonEditor } from '../json';
 import { Luau } from '../luau';
 import { useAsync } from '../useAsync';
@@ -74,6 +75,7 @@ export function ConfigTab() {
   const [discarding, setDiscarding] = useState(false);
   const [discardBusy, setDiscardBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [sort, onSort] = useSort<'key' | 'type' | 'description' | 'updated'>('key', 'asc');
 
   if (state.loading && !state.data) return <LoadingState label="Loading configs…" />;
   if (state.error && !state.data) return <ErrorState error={state.error} retry={state.reload} />;
@@ -83,7 +85,12 @@ export function ConfigTab() {
   const changes = s.changes;
   const changeCount = Object.values(changes).length;
   // Removed keys are not in the working set, but they must stay visible until published.
-  const keys = [...new Set([...Object.keys(working), ...Object.keys(changes)])].sort();
+  const keys = sortRows([...new Set([...Object.keys(working), ...Object.keys(changes)])], sort, {
+    key: (k) => k,
+    type: (k) => (working[k] ?? s.published[k])?.type,
+    description: (k) => (working[k] ?? s.published[k])?.description,
+    updated: (k) => at((working[k] ?? s.published[k])?.updatedAt),
+  });
 
   /** Every write goes through here: one place for the conflict message and the reload. */
   async function write(run: () => Promise<ConfigState>, done?: string): Promise<boolean> {
@@ -183,11 +190,11 @@ export function ConfigTab() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Type</th>
+                  <SortTh label="Key" k="key" text state={sort} onSort={onSort} />
+                  <SortTh label="Type" k="type" text state={sort} onSort={onSort} />
                   <th>Value</th>
-                  <th>Description</th>
-                  <th>Updated</th>
+                  <SortTh label="Description" k="description" text state={sort} onSort={onSort} />
+                  <SortTh label="Updated" k="updated" state={sort} onSort={onSort} />
                   <th className="actions">Actions</th>
                 </tr>
               </thead>

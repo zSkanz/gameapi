@@ -175,4 +175,18 @@ describe.skipIf(!DB_URL)('groups + rap (real Postgres + Redis)', () => {
     // 1000 * (1 - 0.9^50) ≈ 994.8
     expect(g.body.data.rapExact).toBeCloseTo(1000 * (1 - 0.9 ** 50), 6);
   });
+
+  it('RAP list sorts by any column, both ways', async () => {
+    const keys = async (q: string) => (await call(app, 'GET', `${R}?${q}`, t)).body.data.items.map((i: any) => i.itemKey);
+    // hat: rap 910, 3 sales, volume 4, last 100. gem: rap ~995, 50 sales, volume 50, last 1000.
+    expect(await keys('sort=rap')).toEqual(['gem', 'hat']);
+    expect(await keys('sort=rap&order=asc')).toEqual(['hat', 'gem']);
+    expect(await keys('sort=item')).toEqual(['gem', 'hat']);
+    expect(await keys('sort=item&order=desc')).toEqual(['hat', 'gem']);
+    expect(await keys('sort=sales')).toEqual(['gem', 'hat']);
+    expect(await keys('sort=lastPrice&order=asc')).toEqual(['hat', 'gem']);
+    expect(await keys('sort=volume')).toEqual(['gem', 'hat']);
+    expect(await keys('sort=recent')).toEqual(['gem', 'hat']);
+    expect((await call(app, 'GET', `${R}?sort=nope`, t)).status).toBe(400);
+  });
 });

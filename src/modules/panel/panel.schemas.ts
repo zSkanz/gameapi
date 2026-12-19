@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sortFields } from '../../core/http/sorting';
 import { GAME_ID_REGEX, STOCK_KEY_REGEX, MAX_STOCK, MAX_DELTA, MAX_SERIAL } from '../../core/constants';
 import { GAME_KEY_PERMISSIONS } from '../../core/access/permissions';
 import { ListQuery } from '../../core/http/schemas';
@@ -45,7 +46,9 @@ export const CreateGameBody = z
   })
   .strict();
 
+export const GAME_SORTS = ['game', 'project', 'status', 'stockKeys', 'serials', 'activeKeys', 'keyLimit', 'created'] as const;
 export const GameListQuery = ListQuery.extend({
+  ...sortFields(GAME_SORTS),
   q: z.string().max(64).optional(),
   projectId: z.string().regex(GAME_ID_REGEX).optional(),
   includeDeleted: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
@@ -75,14 +78,24 @@ export const UpdateKeyBody = z
   .strict()
   .refine((b) => b.label !== undefined || b.scopes !== undefined, { message: 'Nothing to update.' });
 
+export const KEY_SORTS = ['label', 'keyId', 'created', 'lastUsed', 'state'] as const;
 export const KeyListQuery = ListQuery.extend({
+  ...sortFields(KEY_SORTS),
   includeRevoked: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 });
 
 // ---- stock ----
 export const StockParams = GameParams.extend({ stockKey: z.string().regex(STOCK_KEY_REGEX) });
 
+export const STOCK_SORTS = ['key', 'stock', 'max', 'state'] as const;
 export const PanelStockListQuery = ListQuery.extend({
+  ...sortFields(STOCK_SORTS),
+  q: z.string().max(128).optional(),
+  includeDeleted: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+});
+export const SERIAL_SORTS = ['key', 'next', 'issued', 'remaining', 'start', 'max', 'stock', 'state'] as const;
+export const PanelSerialListQuery = ListQuery.extend({
+  ...sortFields(SERIAL_SORTS),
   q: z.string().max(128).optional(),
   includeDeleted: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 });
