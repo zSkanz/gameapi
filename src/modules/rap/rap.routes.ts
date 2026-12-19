@@ -115,15 +115,18 @@ export function registerRapRoutes(app: FastifyInstance, repo: RapRepository): vo
       config: {
         docs: {
           group: 'RAP',
-          summary: 'Daily price history (UTC) for charts: sales, volume, average/min/max price and the RAP at the end of each day. Query: ?days=30 (max 365).',
+          summary:
+            'Price history for charts: sales, volume, average/min/max price and the RAP at the end of each period. ' +
+            'Query: ?days=30 (max 365) and ?interval=day (UTC days, default) or hour (up to 31 days; only hours with sales). at = start of the period.',
           params: P,
-          responseExample: [{ day: '2026-12-18', sales: 5, volume: 6, averagePrice: 1210, minPrice: 1100, maxPrice: 1300, rap: 1180 }],
+          responseExample: [{ at: '2026-12-18T00:00:00.000Z', day: '2026-12-18', sales: 5, volume: 6, averagePrice: 1210, minPrice: 1100, maxPrice: 1300, rap: 1180 }],
         },
       },
     },
     async (req) => {
       const { gameId, itemKey } = parseInput(S.ItemParams, req.params);
-      return ok(await repo.history(gameId, itemKey, parseInput(S.HistoryQuery, req.query).days), req.id);
+      const q = parseInput(S.HistoryQuery, req.query);
+      return ok(await repo.history(gameId, itemKey, q.days, q.interval), req.id);
     },
   );
 

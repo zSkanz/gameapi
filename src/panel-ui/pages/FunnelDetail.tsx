@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { ChevronLeft, Flame, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { api, errorMessage, isApiError, type FunnelRange, type FunnelStep } from '../api';
+import { api, errorMessage, isApiError, type FunnelRange, type FunnelStep, type ChartInterval } from '../api';
 import { useAsync } from '../useAsync';
-import { LineChart, MeterCell, type ChartPoint } from '../chart';
+import { IntervalPicker, LineChart, MeterCell, type ChartPoint } from '../chart';
 import { Alert, ConfirmModal, EmptyState, ErrorState, LoadingState, Spinner, num, relTime, useToast } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -27,12 +27,13 @@ export function FunnelDetail() {
   // 7 days, not 30, on purpose: the AVG TIME scan over 30 days is the heaviest query in the
   // panel, and a month should be a click rather than the cost of opening the page.
   const [range, setRange] = useState<FunnelRange>('7d');
+  const [interval, setInterval_] = useState<ChartInterval>('auto');
   const [action, setAction] = useState<'delete' | 'purge' | null>(null);
   const [loadedAt, setLoadedAt] = useState(() => new Date().toISOString());
 
   const report = useAsync(
-    (signal) => api.getFunnel(gameId, funnelName, { range, tz: TZ }, signal),
-    [gameId, funnelName, range],
+    (signal) => api.getFunnel(gameId, funnelName, { range, tz: TZ, interval }, signal),
+    [gameId, funnelName, range, interval],
   );
 
   useEffect(() => {
@@ -82,7 +83,7 @@ export function FunnelDetail() {
   if (!d) return <ErrorState error={report.error} retry={report.reload} />;
 
   const points: ChartPoint[] = d.buckets.map((b) => ({
-    label: bucketLabel(b.at, range),
+    label: bucketLabel(b.at, range, interval),
     title: new Date(b.at).toLocaleString(),
     value: b.entrants === 0 ? 0 : b.completed / b.entrants,
     entrants: b.entrants,
@@ -115,12 +116,17 @@ export function FunnelDetail() {
               className="seg-btn"
               aria-pressed={range === r.id}
               disabled={report.loading}
-              onClick={() => setRange(r.id)}
+              onClick={() => {
+                setRange(r.id);
+                // one point per day over 1 hour or 1 day says nothing: fall back to automatic
+                if ((r.id === '1h' || r.id === '1d') && interval === 'day') setInterval_('auto');
+              }}
             >
               {r.label}
             </button>
           ))}
         </div>
+        <IntervalPicker value={interval} onChange={setInterval_} disabled={report.loading} allowDay={range === '7d' || range === '30d'} />
 
         <button className="btn btn-sm" onClick={report.reload} disabled={report.loading}>
           {report.loading ? <Spinner size={13} /> : <RefreshCw size={13} />}
@@ -458,10 +464,14 @@ function duration(ms: number): string {
   return `${Math.floor(mins / 60)}h ${mins % 60}m`;
 }
 
-function bucketLabel(iso: string, range: FunnelRange): string {
+function bucketLabel(iso: string, range: FunnelRange, interval: ChartInterval): string {
   const at = new Date(iso);
   if (!Number.isFinite(at.getTime())) return '—';
-  return range === '1h' || range === '1d'
+  if (interval === 'day') return at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (interval === 'hour' && range !== '1h' && range !== '1d') {
+    return `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+  }
+  return range === '1h' || range === '1d' || interval === 'hour'
     ? at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
     : at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }

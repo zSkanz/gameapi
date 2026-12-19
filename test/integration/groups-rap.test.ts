@@ -189,4 +189,14 @@ describe.skipIf(!DB_URL)('groups + rap (real Postgres + Redis)', () => {
     expect(await keys('sort=recent')).toEqual(['gem', 'hat']);
     expect((await call(app, 'GET', `${R}?sort=nope`, t)).status).toBe(400);
   });
+
+  it('RAP history per hour or per day', async () => {
+    const hourly = await call(app, 'GET', `${R}/hat/history?days=1&interval=hour`, t);
+    expect(hourly.body.data).toHaveLength(1);
+    expect(hourly.body.data[0]).toMatchObject({ sales: 3, volume: 4, minPrice: 100, maxPrice: 2000, rap: 910 });
+    expect(new Date(hourly.body.data[0].at).getUTCMinutes()).toBe(0);
+    const daily = await call(app, 'GET', `${R}/hat/history?days=7`, t);
+    expect(daily.body.data[0].at).toMatch(/T00:00:00.000Z$/);
+    expect((await call(app, 'GET', `${R}/hat/history?days=90&interval=hour`, t)).status).toBe(400);
+  });
 });

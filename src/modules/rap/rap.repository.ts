@@ -163,7 +163,32 @@ export class RapRepository {
     return { items: rows.map(toItem), total };
   }
 
-  async history(gameId: string, itemKey: string, days: number) {
+  async history(gameId: string, itemKey: string, days: number, interval: 'day' | 'hour' = 'day') {
+    if (interval === 'hour') {
+      // Straight from the sales: one row per hour that had any, RAP = after its last sale.
+      const h = await this.pg.query(
+        `SELECT date_trunc('hour', created_at) AS at, count(*)::int AS sales, sum(quantity)::bigint AS volume,
+                sum(price * quantity)::bigint AS turnover, min(price) AS min_price, max(price) AS max_price,
+                (array_agg(rap_after ORDER BY created_at DESC, id DESC))[1] AS rap_close
+           FROM rap_sale
+          WHERE game_id = $1 AND item_key = $2 AND created_at > now() - make_interval(days => $3::int)
+          GROUP BY 1 ORDER BY 1`,
+        [gameId, itemKey, days],
+      );
+      return h.rows.map((x) => {
+        const at = (x.at as Date).toISOString();
+        return {
+          at,
+          day: at.slice(0, 10),
+          sales: x.sales,
+          volume: Number(x.volume),
+          averagePrice: Math.round(Number(x.turnover) / Number(x.volume)),
+          minPrice: Number(x.min_price),
+          maxPrice: Number(x.max_price),
+          rap: Math.round(x.rap_close),
+        };
+      });
+    }
     const r = await this.pg.query(
       `SELECT day::text AS day, sales, volume, turnover, min_price, max_price, rap_close FROM rap_daily
         WHERE game_id = $1 AND item_key = $2 AND day > (now() AT TIME ZONE 'UTC')::date - $3::int
@@ -171,6 +196,7 @@ export class RapRepository {
       [gameId, itemKey, days],
     );
     return r.rows.map((x) => ({
+      at: `${String(x.day)}T00:00:00.000Z`,
       day: String(x.day),
       sales: x.sales,
       volume: Number(x.volume),

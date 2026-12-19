@@ -169,6 +169,29 @@ describe.skipIf(!DB_URL)('admin panel', () => {
     }
   });
 
+  it('funnel charts group per hour or per day', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const log = await call(app, 'POST', '/v1/games/g1/funnel/log', {
+      token: ROOT_KEY,
+      body: { funnelName: 'onboarding', kind: 'onboarding', steps: ['a', 'b'], events: [{ playerId: 1, step: 1, at: now - 60 }, { playerId: 1, step: 2, at: now - 30 }] },
+    });
+    expect(log.status, JSON.stringify(log.body)).toBe(200);
+    const get = (q: string) => panel('GET', `/games/g1/funnels/onboarding?${q}`, { cookie: ownerCookie });
+    const hourly = await get('range=1d&interval=hour&tz=America/Sao_Paulo');
+    expect(hourly.status, JSON.stringify(hourly.body)).toBe(200);
+    const hb = hourly.body.data.buckets as { at: string; entrants: number }[];
+    expect(hb.length).toBeGreaterThanOrEqual(24);
+    expect(hb.every((b) => new Date(b.at).getUTCMinutes() === 0)).toBe(true);
+    expect(hb.reduce((n, b) => n + b.entrants, 0)).toBe(1);
+    const daily = await get('range=7d&interval=day&tz=America/Sao_Paulo');
+    const db = daily.body.data.buckets as { at: string; entrants: number }[];
+    expect(db.length).toBeGreaterThanOrEqual(7);
+    expect(db.length).toBeLessThanOrEqual(8);
+    expect(db.every((b) => new Date(b.at).getUTCHours() === 3)).toBe(true); // midnight in São Paulo
+    expect(db.reduce((n, b) => n + b.entrants, 0)).toBe(1);
+    expect((await get('range=7d&interval=week')).status).toBe(400);
+  });
+
   it('soft delete hides a stock key from the game; restore brings it back; purge frees the name', async () => {
     const c = await panel('POST', '/games/g1/stock', { cookie: ownerCookie, idem: idem(), body: { stockKey: 'crown', stock: 5, max: 5 } });
     expect(c.status, JSON.stringify(c.body)).toBe(201);

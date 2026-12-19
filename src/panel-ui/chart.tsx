@@ -274,3 +274,46 @@ export function MeterCell({ value }: { value: number }) {
     </div>
   );
 }
+
+/**
+ * The time-grouping preset every chart offers: one point per hour or per day ("auto" keeps the
+ * chart's own choice for its range, where it has one).
+ */
+export function IntervalPicker<T extends 'auto' | 'hour' | 'day'>({
+  value,
+  onChange,
+  disabled,
+  allowDay = true,
+  allowHour = true,
+  withAuto = true,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  disabled?: boolean;
+  allowDay?: boolean;
+  allowHour?: boolean;
+  withAuto?: boolean;
+}) {
+  const options: { id: T; label: string; ok: boolean; why?: string }[] = [
+    ...(withAuto ? [{ id: 'auto' as T, label: 'Auto', ok: true }] : []),
+    { id: 'hour' as T, label: 'Per hour', ok: allowHour, why: 'Too many hours in this range: pick 30 days or less.' },
+    { id: 'day' as T, label: 'Per day', ok: allowDay, why: 'Pick 7 days or more to see one point per day.' },
+  ];
+  return (
+    <div className="seg" role="group" aria-label="Group by">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          className="seg-btn"
+          aria-pressed={value === o.id}
+          disabled={disabled || !o.ok}
+          title={o.ok ? undefined : o.why}
+          onClick={() => onChange(o.id)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}

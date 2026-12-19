@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Gauge, ShoppingCart, TrendingUp } from 'lucide-react';
 import { api, newIdempotencyKey, type RapDay, type RapItem, type RapSort } from '../api';
+import { IntervalPicker } from '../chart';
 import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAsync } from '../useAsync';
 import { EmptyState, ErrorState, FormDialog, LoadingState, Modal, Pager, TimeCell, num, relTime, useSubmit, useToast } from '../ui';
@@ -129,8 +130,11 @@ function RapItemDialog({
   onChanged: () => void;
 }) {
   const [days, setDays] = useState(30);
+  const [interval, setInterval_] = useState<'day' | 'hour'>('day');
   const [setting, setSetting] = useState(false);
-  const history = useAsync((signal) => api.rapHistory(gameId, itemKey, days, signal), [gameId, itemKey, days]);
+  // 24 hours is always per hour; per hour goes up to 30 days.
+  const effective = days === 1 ? 'hour' : days > 30 ? 'day' : interval;
+  const history = useAsync((signal) => api.rapHistory(gameId, itemKey, days, effective, signal), [gameId, itemKey, days, effective]);
   const sales = useAsync((signal) => api.rapSales(gameId, itemKey, 20, signal), [gameId, itemKey]);
   const [sSort, onSSort] = useSort<'when' | 'price' | 'qty' | 'rapAfter' | 'seller'>('when', 'desc');
   const sortedSales = useSortedRows(sales.data, sSort, {
@@ -147,12 +151,13 @@ function RapItemDialog({
       <div className="dialog-body">
         <div className="row row-wrap">
           <div className="seg" role="group" aria-label="Range">
-            {[7, 30, 90, 365].map((d) => (
+            {[1, 7, 30, 90, 365].map((d) => (
               <button key={d} type="button" className="seg-btn" aria-pressed={days === d} onClick={() => setDays(d)}>
-                {d === 365 ? '1y' : `${d}d`}
+                {d === 1 ? '24h' : d === 365 ? '1y' : `${d}d`}
               </button>
             ))}
           </div>
+          <IntervalPicker value={effective} onChange={setInterval_} withAuto={false} allowDay={days > 1} allowHour={days <= 30} />
           <div className="spacer" />
           {canWrite ? (
             <>
@@ -176,7 +181,7 @@ function RapItemDialog({
           <EmptyState title="No sales in this range" />
         ) : (
           <>
-            <RapChart days={history.data} />
+            <RapChart days={history.data} hourly={effective === 'hour'} />
             {last ? (
               <div className="list-meta">
                 Last day: {num(last.sales)} sales, {num(last.volume)} units, average {num(last.averagePrice)} (min {num(last.minPrice)}, max {num(last.maxPrice)}).
@@ -242,7 +247,11 @@ function RapItemDialog({
 }
 
 /** RAP line with the day's average price as dots. Plain SVG, scaled to the visible range. */
-function RapChart({ days }: { days: RapDay[] }) {
+function RapChart({ days, hourly }: { days: RapDay[]; hourly: boolean }) {
+  const when = (d: RapDay) =>
+    hourly
+      ? new Date(d.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : d.day;
   const W = 640;
   const H = 180;
   const P = { l: 56, r: 12, t: 12, b: 24 };
@@ -280,18 +289,18 @@ function RapChart({ days }: { days: RapDay[] }) {
         <path d={area} fill="url(#rapfill)" />
         <path d={line} className="chart-line" />
         {days.map((d, i) => (
-          <circle key={`r${d.day}`} cx={x(i)} cy={y(d.rap ?? 0)} r={days.length === 1 ? 4 : 2.5} fill="var(--accent)" />
+          <circle key={`r${d.at}`} cx={x(i)} cy={y(d.rap ?? 0)} r={days.length === 1 ? 4 : 2.5} fill="var(--accent)" />
         ))}
         {days.map((d, i) => (
-          <circle key={d.day} cx={x(i)} cy={y(d.averagePrice)} r={3} fill="var(--violet-500)" opacity={0.7}>
-            <title>{`${d.day}: RAP ${num(d.rap)}, average ${num(d.averagePrice)}, ${num(d.sales)} sales`}</title>
+          <circle key={d.at} cx={x(i)} cy={y(d.averagePrice)} r={3} fill="var(--violet-500)" opacity={0.7}>
+            <title>{`${when(d)}: RAP ${num(d.rap)}, average ${num(d.averagePrice)}, ${num(d.sales)} sales`}</title>
           </circle>
         ))}
         <text x={P.l} y={H - 6} className="chart-axis-text">
-          {days[0]?.day}
+          {days[0] ? when(days[0]) : ''}
         </text>
         <text x={W - P.r} y={H - 6} textAnchor="end" className="chart-axis-text">
-          {days[days.length - 1]?.day}
+          {days.length ? when(days[days.length - 1]!) : ''}
         </text>
       </svg>
       <div className="chart-legend">
@@ -301,7 +310,7 @@ function RapChart({ days }: { days: RapDay[] }) {
         </span>
         <span className="chart-key">
           <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: 9, background: 'var(--violet-500)', verticalAlign: 'middle', marginRight: 6 }} />
-          Average sale price that day
+          Average sale price {hourly ? 'that hour' : 'that day'}
         </span>
       </div>
     </div>

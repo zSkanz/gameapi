@@ -314,6 +314,7 @@ export class FunnelRepository {
     range: Range,
     tz: string,
     filters: { cf1?: string; cf2?: string; cf3?: string } = {},
+    interval: 'auto' | 'hour' | 'day' = 'auto',
   ): Promise<Dashboard> {
     // Deliberately NOT filtered on deleted_at, same as GET /panel/games/:gameId: the panel has to
     // be able to open a deleted funnel to restore it. Its history is all still there — deleting
@@ -327,8 +328,16 @@ export class FunnelRepository {
     const m = meta.rows[0];
     const stepCount = Number(m.step_count);
 
-    const { ms, bucket } = RANGES[range];
+    const { ms } = RANGES[range];
+    const bucket = interval === 'hour' ? '1 hour' : interval === 'day' ? '1 day' : RANGES[range].bucket;
     const from = new Date(Date.now() - ms);
+    // Per hour / per day: points start on the hour or at the viewer's midnight, not at "now - range".
+    const seriesFrom =
+      interval === 'auto'
+        ? from
+        : ((
+            await this.pg.query(`SELECT (date_trunc($2, $1::timestamptz AT TIME ZONE $3) AT TIME ZONE $3) AS start`, [from, interval, tz])
+          ).rows[0].start as Date);
     const cf = [filters.cf1 ?? null, filters.cf2 ?? null, filters.cf3 ?? null];
 
     const [hist, series, names] = await Promise.all([
@@ -365,7 +374,7 @@ export class FunnelRepository {
            GROUP BY 1
          ) g ON g.bucket = b.bucket AT TIME ZONE $8
          ORDER BY b.bucket`,
-        [gameId, funnelName, from, bucket, Math.max(stepCount, 1), cf[0], cf[1], tz, cf[2]],
+        [gameId, funnelName, seriesFrom, bucket, Math.max(stepCount, 1), cf[0], cf[1], tz, cf[2]],
       ),
       this.pg.query(
         `SELECT s.step, s.step_name,

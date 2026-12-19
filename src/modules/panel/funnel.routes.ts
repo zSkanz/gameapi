@@ -18,6 +18,8 @@ const DashboardQuery = z.object({
   // 7d, not 30d: AVG TIME at 30 days scans ~5x the rows and starts crossing the 500ms
   // slow-query log line. Thirty days should be a click, not a page load.
   range: z.enum(['1h', '1d', '7d', '30d']).default('7d'),
+  /** Chart points: auto (5 min / 1 h / 6 h / 1 day by range), or one per hour / per day. */
+  interval: z.enum(['auto', 'hour', 'day']).default('auto'),
   /**
    * The viewer's IANA zone. The server runs TZ=UTC but the SPA formats in local time, so daily
    * buckets computed in UTC would put the day boundary at 21:00 for Brazil. Postgres rejects an
@@ -51,9 +53,9 @@ export function registerPanelFunnelRoutes(app: FastifyInstance, repo: FunnelRepo
 
   app.get('/games/:gameId/funnels/:funnelName', read, async (req) => {
     const { gameId, funnelName } = FunnelParams.parse(req.params);
-    const { range, tz, cf1, cf2, cf3 } = DashboardQuery.parse(req.query);
+    const { range, tz, cf1, cf2, cf3, interval } = DashboardQuery.parse(req.query);
     try {
-      return ok(await repo.dashboard(gameId, funnelName, range as Range, tz, { cf1, cf2, cf3 }), req.id);
+      return ok(await repo.dashboard(gameId, funnelName, range as Range, tz, { cf1, cf2, cf3 }, interval), req.id);
     } catch (err) {
       // 22023 = invalid_parameter_value, which is what Postgres raises for an unknown time zone.
       // Without this it would surface as a 500 for what is really a bad query param.

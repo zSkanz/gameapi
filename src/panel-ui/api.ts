@@ -455,8 +455,8 @@ export const api = {
   // ---- RAP (recent average price) ----
   listRap: (gameId: string, query: { sort: RapSort; order: 'asc' | 'desc'; limit: number; offset: number }, signal?: AbortSignal) =>
     request<Paged<RapItem>>('GET', `${game(gameId)}/rap`, { query, ...sig(signal) }),
-  rapHistory: (gameId: string, itemKey: string, days: number, signal?: AbortSignal) =>
-    request<RapDay[]>('GET', `${rap_(gameId, itemKey)}/history`, { query: { days }, ...sig(signal) }),
+  rapHistory: (gameId: string, itemKey: string, days: number, interval: 'day' | 'hour', signal?: AbortSignal) =>
+    request<RapDay[]>('GET', `${rap_(gameId, itemKey)}/history`, { query: { days, interval }, ...sig(signal) }),
   rapSales: (gameId: string, itemKey: string, limit: number, signal?: AbortSignal) =>
     request<RapSale[]>('GET', `${rap_(gameId, itemKey)}/sales`, { query: { limit }, ...sig(signal) }),
   recordRapSale: (gameId: string, itemKey: string, body: { price: number; quantity: number }, idempotencyKey: string) =>
@@ -979,10 +979,13 @@ export type FunnelKind = 'onboarding' | 'custom';
 
 // A type alias for the same reason ListQuery is one — withQuery() takes a Record, and only
 // aliases get the implicit index signature that satisfies it. An interface here fails to compile.
+export type ChartInterval = 'auto' | 'hour' | 'day';
 export type FunnelQuery = {
   range: FunnelRange;
   /** IANA zone. Day buckets are cut in the viewer's timezone, server-side. */
   tz: string;
+  /** Chart points: auto (by range), one per hour or one per day. */
+  interval?: ChartInterval;
   cf1?: string;
   cf2?: string;
   cf3?: string;
@@ -1150,6 +1153,8 @@ export interface RapItem {
 }
 
 export interface RapDay {
+  /** Start of the period (hour or UTC day). */
+  at: string;
   day: string;
   sales: number;
   volume: number;

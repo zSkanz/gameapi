@@ -32,5 +32,11 @@ export const ListRapQuery = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
-export const HistoryQuery = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
+export const HistoryQuery = z
+  .object({
+    days: z.coerce.number().int().min(1).max(365).default(30),
+    /** One point per day (UTC, default) or per hour (up to 31 days). */
+    interval: z.enum(['day', 'hour']).default('day'),
+  })
+  .refine((q) => q.interval === 'day' || q.days <= 31, { message: 'interval=hour goes up to days=31.' });
 export const SalesQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(50) });
