@@ -707,7 +707,7 @@ end
 const IMAGE_CACHE_SECONDS = 300
 const IMAGE_CACHE_MAX = 64
 
--- Players type codes: trims spaces and upper-cases. Raises IMAGE_NOT_FOUND, IMAGE_PENDING or
+-- Players type codes: trims spaces and upper-cases. Raises IMAGE_NOT_FOUND, IMAGE_EXPIRED, IMAGE_PENDING or
 -- IMAGE_REJECTED (see err.code) when the code cannot be shown.
 function GameApi.getImage(self: GameApi, code: string): ImageData
 	const key = string.upper((string.gsub(code, "%s", "")))

@@ -65,7 +65,9 @@ export function ImagesTab() {
         <p className="hint" style={{ margin: 0 }}>
           Images are shrunk to fit {settings.data.maxSize}×{settings.data.maxSize}.{' '}
           {settings.data.requireApproval ? 'New codes wait for approval before they work in game.' : 'New codes work in game right away.'}{' '}
-          {settings.data.perUploaderPerDay > 0 ? `Each uploader may send ${settings.data.perUploaderPerDay} per day.` : 'No daily limit per uploader.'}
+          {settings.data.perUploaderPerDay > 0 ? `Each uploader may send ${settings.data.perUploaderPerDay} per day.` : 'No daily limit per uploader.'}{' '}
+          {settings.data.ttlSeconds > 0 ? `Codes expire ${duration(settings.data.ttlSeconds)} after they are created or approved.` : 'Codes never expire.'}{' '}
+          {settings.data.keepLatest ? 'A new picture replaces the uploader\'s previous one.' : ''}
         </p>
       ) : null}
       {pending > 0 && filter !== 'pending' ? (
@@ -97,7 +99,10 @@ export function ImagesTab() {
                     <span className="mono cell-strong">{i.code}</span>
                     <span className={STATUS_BADGE[i.status]}>{STATUS_LABEL[i.status]}</span>
                   </div>
-                  <div className="image-sub">{i.label ?? `${i.width}×${i.height}`} · {relTime(i.createdAt)}</div>
+                  <div className="image-sub">
+                    {i.label ?? `${i.width}×${i.height}`} · {relTime(i.createdAt)}
+                    {i.expiresAt ? ` · expires ${relTime(i.expiresAt)}` : ''}
+                  </div>
                 </button>
               ))}
             </div>
@@ -199,6 +204,8 @@ function ImageDialog({ gameId, image, canWrite, onClose, onDone }: { gameId: str
           <dd>{num(image.loads)}{image.lastLoadAt ? ` · last ${relTime(image.lastLoadAt)}` : ''}</dd>
           <dt>Created</dt>
           <dd><TimeCell iso={image.createdAt} /></dd>
+          <dt>Expires</dt>
+          <dd>{image.expiresAt ? <TimeCell iso={image.expiresAt} /> : 'Never'}</dd>
           {image.reviewedAt ? (<><dt>Reviewed</dt><dd><TimeCell iso={image.reviewedAt} /></dd></>) : null}
         </dl>
       </div>
@@ -245,18 +252,31 @@ function UploadDialog({ gameId, onClose, onDone }: { gameId: string; onClose: ()
   );
 }
 
+/** 3600 -> "1 hour", 5400 -> "90 minutes". */
+function duration(secs: number): string {
+  if (secs % 86400 === 0) return secs === 86400 ? '1 day' : `${secs / 86400} days`;
+  if (secs % 3600 === 0) return secs === 3600 ? '1 hour' : `${secs / 3600} hours`;
+  const m = Math.round(secs / 60);
+  return m === 1 ? '1 minute' : `${m} minutes`;
+}
+
 function RulesDialog({ gameId, current, onClose, onDone }: { gameId: string; current: ImageSettings; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [requireApproval, setRequireApproval] = useState(current.requireApproval);
   const [maxSize, setMaxSize] = useState(String(current.maxSize));
   const [maxImages, setMaxImages] = useState(String(current.maxImages));
   const [perDay, setPerDay] = useState(String(current.perUploaderPerDay));
+  const [ttlMin, setTtlMin] = useState(String(Math.round(current.ttlSeconds / 60)));
+  const [keepLatest, setKeepLatest] = useState(current.keepLatest);
   const size = Number(maxSize);
   const total = Number(maxImages);
   const day = Number(perDay);
-  const valid = Number.isInteger(size) && size >= 16 && size <= 1024 && Number.isInteger(total) && total >= 1 && Number.isInteger(day) && day >= 0;
+  const ttl = Number(ttlMin);
+  const valid =
+    Number.isInteger(size) && size >= 16 && size <= 1024 && Number.isInteger(total) && total >= 1 && Number.isInteger(day) && day >= 0 &&
+    Number.isInteger(ttl) && ttl >= 0 && ttl <= 43200;
   const { busy, error, submit } = useSubmit(async () => {
-    await api.putImageSettings(gameId, { requireApproval, maxSize: size, maxImages: total, perUploaderPerDay: day });
+    await api.putImageSettings(gameId, { requireApproval, maxSize: size, maxImages: total, perUploaderPerDay: day, ttlSeconds: ttl * 60, keepLatest });
     toast.success('Image rules saved.');
     onDone();
   });
@@ -283,6 +303,17 @@ function RulesDialog({ gameId, current, onClose, onDone }: { gameId: string; cur
           <span className="hint">0 = no limit.</span>
         </div>
       </div>
+      <div className="field">
+        <label className="label" htmlFor="ir-e">Codes expire after (minutes)</label>
+        <input id="ir-e" className="input input-num" type="number" min={0} max={43200} value={ttlMin} onChange={(e) => setTtlMin(e.target.value)} />
+        <span className="hint">
+          Time a player has to type the code in game. Expired codes are deleted with their pixels. 60 = 1 hour, 0 = never expire. Applies to new codes.
+        </span>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={keepLatest} onChange={(e) => setKeepLatest(e.target.checked)} />
+        One picture per uploader: a new one deletes their previous code
+      </label>
     </FormDialog>
   );
 }

@@ -811,6 +811,9 @@ th.num {
   cursor: not-allowed;
 }
 
+.input.input-error {
+  border-color: var(--danger, #e5484d);
+}
 .input.mono {
   font-family: var(--font-mono);
 }

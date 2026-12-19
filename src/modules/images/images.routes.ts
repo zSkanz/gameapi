@@ -12,7 +12,9 @@ const P = { gameId: 'Game identifier (path).', code: `Image code: ${S.CODE_LENGT
 const INFO = {
   code: 'K7M2Q', status: 'approved', width: 256, height: 192, bytes: 41230, uploaderId: 'discord:240561290012', label: 'Bandeira do clã',
   source: 'url', loads: 12, lastLoadAt: '2026-12-18T12:05:00.000Z', reviewedBy: null, reviewedAt: null, createdAt: '2026-12-18T12:00:00.000Z',
+  expiresAt: '2026-12-18T13:00:00.000Z',
 };
+const SETTINGS = { requireApproval: false, maxSize: 256, maxImages: 10000, perUploaderPerDay: 20, ttlSeconds: 3600, keepLatest: true };
 
 /** Mounted by app.ts under /v1/games/:gameId/images (and by the panel under /v1/panel/games/:gameId/images). */
 export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepository): void {
@@ -27,11 +29,13 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
           summary:
             `Turn a picture into a ${S.CODE_LENGTH}-character code. Send a public https url (a Discord attachment, for example) OR the file as base64 in data. ` +
             'The picture is shrunk to fit the game\'s max size (256 by default, at most 1024), stored as RGBA pixels and given a code. ' +
-            'Sending the same picture again returns the same code (duplicate: true). When the game requires approval, the code works in game only after someone approves it in the panel.',
+            'Sending the same picture again returns the same code (duplicate: true). When the game requires approval, the code works in game only after someone approves it in the panel. ' +
+            'Codes expire after the game\'s ttlSeconds (1 hour by default; expiresAt says when) and are then deleted with their pixels. ' +
+            'With keepLatest (default), a new picture from the same uploaderId deletes their previous codes (listed in replaced).',
           params: { gameId: P.gameId },
           body: S.CreateBody,
           requestExample: { url: 'https://cdn.discordapp.com/attachments/123/456/flag.png', uploaderId: 'discord:240561290012', label: 'Bandeira do clã' },
-          responseExample: { ...INFO, loads: 0, lastLoadAt: null, duplicate: false },
+          responseExample: { ...INFO, loads: 0, lastLoadAt: null, duplicate: false, replaced: ['H4XQ9'] },
         },
       },
     },
@@ -48,6 +52,8 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
           uploaderId: b.uploaderId,
           label: b.label || undefined,
           source: b.url !== undefined ? 'url' : 'upload',
+          ttlSeconds: settings.ttlSeconds,
+          keepLatest: settings.keepLatest,
         }),
         req.id,
       );
@@ -61,9 +67,11 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
       config: {
         docs: {
           group: 'Images',
-          summary: 'The game\'s image rules: approval queue, max size, how many images it may store and how many one uploader may send per day.',
+          summary:
+            'The game\'s image rules: approval queue, max size, how many images it may store, how many one uploader may send per day, ' +
+            'how long a code works (ttlSeconds, 0 = forever) and whether a new picture replaces the uploader\'s previous one (keepLatest).',
           params: { gameId: P.gameId },
-          responseExample: { requireApproval: false, maxSize: 256, maxImages: 10000, perUploaderPerDay: 20 },
+          responseExample: SETTINGS,
         },
       },
     },
@@ -80,11 +88,11 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
       config: {
         docs: {
           group: 'Images',
-          summary: 'Change the image rules. Only the fields sent change. perUploaderPerDay: 0 means no daily limit. Existing images keep their size.',
+          summary: 'Change the image rules. Only the fields sent change. perUploaderPerDay: 0 means no daily limit. ttlSeconds: 0 means codes never expire (applies to new codes). Existing images keep their size.',
           params: { gameId: P.gameId },
           body: S.SettingsBody,
-          requestExample: { requireApproval: true, maxSize: 512 },
-          responseExample: { requireApproval: true, maxSize: 512, maxImages: 10000, perUploaderPerDay: 20 },
+          requestExample: { requireApproval: true, maxSize: 512, ttlSeconds: 7200 },
+          responseExample: { ...SETTINGS, requireApproval: true, maxSize: 512, ttlSeconds: 7200 },
         },
       },
     },
@@ -173,7 +181,7 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
       config: {
         docs: {
           group: 'Images',
-          summary: 'Approve or reject an image (status), or rename it (label). Approving makes the code work in game right away.',
+          summary: 'Approve or reject an image (status), or rename it (label). Approving makes the code work in game right away and restarts its expiry clock.',
           params: P,
           body: S.UpdateBody,
           requestExample: { status: 'approved' },
@@ -183,7 +191,9 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
     },
     async (req) => {
       const { gameId, code } = parseInput(S.CodeParams, req.params);
-      return ok(await repo.update(gameId, code, parseBody(S.UpdateBody, req.body), actorId(req.principal!)), req.id);
+      const body = parseBody(S.UpdateBody, req.body);
+      const ttl = body.status === 'approved' ? (await repo.getSettings(gameId)).ttlSeconds : 0;
+      return ok(await repo.update(gameId, code, body, actorId(req.principal!), ttl), req.id);
     },
   );
 

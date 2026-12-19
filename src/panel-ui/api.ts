@@ -500,6 +500,9 @@ export interface DiscordBot {
   permissions: string[];
   builtins: { image: boolean; leaderboard: boolean; rap: boolean };
   commands: DiscordCommand[];
+  access: DiscordAccess;
+  cooldownSeconds: number;
+  perMinute: number;
   interactions: number;
   lastInteractionAt: string | null;
   lastError: string | null;
@@ -518,7 +521,12 @@ export interface DiscordBotInput {
   permissions?: string[];
   builtins?: { image: boolean; leaderboard: boolean; rap: boolean };
   commands?: DiscordCommand[];
+  access?: DiscordAccess;
+  cooldownSeconds?: number;
+  perMinute?: number;
 }
+/** Per command name, or "*" for all: Discord role and channel ids; empty = everyone / everywhere. */
+export type DiscordAccess = Record<string, { roles: string[]; channels: string[] }>;
 
 export const scriptsApi = {
   list: (gameId: string, signal?: AbortSignal) => request<ScriptSummary[]>('GET', `${game(gameId)}/scripts`, sig(signal)),
@@ -612,12 +620,15 @@ export interface ImageInfo {
   reviewedBy: string | null;
   reviewedAt: string | null;
   createdAt: string;
+  expiresAt: string | null;
 }
 export interface ImageSettings {
   requireApproval: boolean;
   maxSize: number;
   maxImages: number;
   perUploaderPerDay: number;
+  ttlSeconds: number;
+  keepLatest: boolean;
 }
 
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});

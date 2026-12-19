@@ -34,6 +34,9 @@ export const MESSAGES = {
     'image.attach': 'Attach a picture.',
     'image.code': 'Code: {code}',
     'image.ready': '✅ Ready! Use this code in the game.',
+    'image.readyExpires': '✅ Ready! Type this code in the game before it expires.',
+    'image.expires': 'Expires',
+    'image.replaced': 'Your previous code {codes} was deleted. You keep one picture at a time.',
     'image.pending': '⏳ Waiting for approval. The code works in game once it is approved.',
     'image.rejected': 'This picture was rejected and will not show in game.',
     'image.size': 'Size',
@@ -58,6 +61,11 @@ export const MESSAGES = {
     'error.SCRIPT_TIMEOUT': 'That took too long. Try again.',
     'error.unknownCommand': 'This command is not set up anymore. Ask an admin to sync the bot commands.',
     'error.disabled': 'This bot is turned off.',
+    'error.guildOnly': 'Use this command in the server.',
+    'error.wrongChannel': 'Use this command in {channels}.',
+    'error.missingRole': 'You need one of these roles to use this command: {roles}.',
+    'error.cooldown': 'Slow down! Try again in {seconds}s.',
+    'error.tooMany': 'You are using commands too fast. Try again in a minute.',
   },
 } as const;
 

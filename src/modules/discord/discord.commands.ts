@@ -61,12 +61,16 @@ export function builtinByName(name: string): Builtin | null {
   return null;
 }
 
+/** Commands live in servers only (no DMs), so role and channel rules always apply. */
+const SERVER_ONLY = { contexts: [0], integration_types: [0] };
+
 /** The full command list to register with Discord for one bot. */
 export function commandPayload(builtins: Record<Builtin, boolean>, custom: CustomCommand[]): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
-  for (const name of BUILTINS) if (builtins[name]) out.push(builtinCommand(name));
+  for (const name of BUILTINS) if (builtins[name]) out.push({ ...builtinCommand(name), ...SERVER_ONLY });
   for (const c of custom) {
     out.push({
+      ...SERVER_ONLY,
       name: c.name,
       description: c.description,
       options: c.options.map((o) => ({ type: OPTION_TYPE[o.type], name: o.name, description: o.description, required: o.required })),
@@ -93,7 +97,7 @@ export interface Interaction {
   guild_id?: string;
   channel_id?: string;
   locale?: string;
-  member?: { user?: DiscordUser };
+  member?: { user?: DiscordUser; roles?: string[] };
   user?: DiscordUser;
   data?: { name: string; options?: { name: string; type: number; value?: unknown }[]; resolved?: { attachments?: Record<string, any>; users?: Record<string, any> } };
 }
@@ -148,12 +152,19 @@ export async function runBuiltin(name: Builtin, i: Interaction, call: CallApi): 
       embeds: [
         {
           title: t(L, 'image.code', { code: d.code }),
-          description: t(L, rejected ? 'image.rejected' : pending ? 'image.pending' : 'image.ready'),
+          description: t(L, rejected ? 'image.rejected' : pending ? 'image.pending' : d.expiresAt ? 'image.readyExpires' : 'image.ready'),
           color: rejected ? COLOUR.bad : pending ? COLOUR.warn : COLOUR.good,
           thumbnail: { url: att.url },
           fields: [
             { name: t(L, 'image.size'), value: `${d.width}×${d.height}`, inline: true },
+            // Discord shows <t:…:R> as "in an hour" in each reader's own language and clock.
+            ...(d.expiresAt && !rejected
+              ? [{ name: t(L, 'image.expires'), value: `<t:${Math.floor(Date.parse(d.expiresAt) / 1000)}:R>`, inline: true }]
+              : []),
             ...(d.duplicate ? [{ name: t(L, 'image.note'), value: t(L, 'image.duplicate'), inline: true }] : []),
+            ...(Array.isArray(d.replaced) && d.replaced.length
+              ? [{ name: t(L, 'image.note'), value: t(L, 'image.replaced', { codes: d.replaced.map((c: string) => `\`${clean(c, 10)}\``).join(', ') }), inline: false }]
+              : []),
           ],
         },
       ],

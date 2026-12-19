@@ -62,5 +62,9 @@ export const SettingsBody = z
     maxSize: z.number().int().min(16).max(MAX_EDGE).optional(),
     maxImages: z.number().int().min(1).max(1_000_000).optional(),
     perUploaderPerDay: z.number().int().min(0).max(100_000).optional(),
+    /** Seconds a code works after it is created or approved. 0 = never expires. Max 30 days. */
+    ttlSeconds: z.number().int().min(0).max(2_592_000).optional(),
+    /** A new picture from the same uploader deletes their previous ones. */
+    keepLatest: z.boolean().optional(),
   })
   .strict();

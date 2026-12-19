@@ -31,6 +31,8 @@ describe('migrations', () => {
       'modules/groups/sql/021_group_leaderboards.sql',
       'modules/scripts/sql/022_scripts.sql',
       'modules/discord/sql/023_discord_bot.sql',
+      'modules/discord/sql/024_discord_bot_access.sql',
+      'modules/images/sql/025_image_expiry.sql',
     ]);
   });
 

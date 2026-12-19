@@ -10,6 +10,7 @@ import { botNotFound, type DiscordRepository } from './discord.repository';
 import { discordCall, discordError, editOriginal, verifyInteraction } from './discord.api';
 import { builtinByName, commandPayload, runBuiltin, scriptFailure, scriptOptions, scriptReply, userOf, type ApiResult, type CallApi, type Interaction, type Reply } from './discord.commands';
 import { t } from './discord.i18n';
+import { checkAccess } from './discord.access';
 import * as S from './discord.schemas';
 
 const INFO = {
@@ -17,6 +18,8 @@ const INFO = {
   permissions: ['images:read', 'images:write', 'groups:read', 'rap:read', 'scripts:run'],
   builtins: { image: true, leaderboard: true, rap: true },
   commands: [{ name: 'daily', description: 'Claim your daily reward', scriptId: 'rewards', path: '/daily', ephemeral: true, options: [] }],
+  access: { '*': { roles: [], channels: ['1100000000000000001'] }, image: { roles: ['1200000000000000002'], channels: [] } },
+  cooldownSeconds: 3, perMinute: 10,
   interactions: 1520, lastInteractionAt: '2026-12-18T12:00:00.000Z', lastError: null, lastErrorAt: null, lastSyncAt: '2026-12-18T11:00:00.000Z', lastSyncError: null,
   updatedAt: '2026-12-18T11:00:00.000Z', interactionsUrl: 'https://api.yourgame.com/v1/discord/interactions/sword-sim',
 };
@@ -55,7 +58,9 @@ export function registerDiscordSettingsRoutes(app: FastifyInstance, repo: Discor
           summary:
             'Link or update this game\'s Discord bot. applicationId and publicKey come from the Developer Portal (General Information); botToken (Bot -> Reset Token) is only needed to register the commands. ' +
             'Omit botToken to keep the stored one. permissions = what the bot may do in this game (a subset of the game-key permissions). ' +
-            'commands = custom slash commands, each calling a game script route with POST.',
+            'commands = custom slash commands, each calling a game script route with POST. ' +
+            'Anyone in the server can use the commands unless access limits them: access["<command>"] or access["*"] = { roles, channels } (Discord ids; empty = everyone / everywhere). ' +
+            'cooldownSeconds and perMinute are anti-spam limits per Discord user.',
           params: P,
           body: S.PutBotBody,
           requestExample: { applicationId: '1234567890123456789', publicKey: '0f'.repeat(32), botToken: '<your-bot-token>', commands: INFO.commands },
@@ -71,6 +76,11 @@ export function registerDiscordSettingsRoutes(app: FastifyInstance, repo: Discor
         if (new Set(names).size !== names.length) throw Errors.validation('Two custom commands have the same name.');
         const clash = names.find((n) => builtinByName(n));
         if (clash) throw Errors.validation(`"${clash}" is a built-in command. Pick another name.`);
+      }
+      if (b.access) {
+        const custom = b.commands ?? (await repo.get(gameId))?.commands ?? [];
+        const unknown = Object.keys(b.access).find((k) => k !== '*' && !builtinByName(k) && !custom.some((c) => c.name === k));
+        if (unknown) throw Errors.validation(`Access rule for "${unknown}", which is not one of this bot's commands.`);
       }
       const { bot, created } = await repo.put(gameId, b, actorId(req.principal!));
       return ok({ ...withUrl(req, gameId, bot), created }, req.id);
@@ -192,6 +202,8 @@ export async function discordInteractionsPlugin(app: FastifyInstance, opts: { re
       if ((builtin && !bot.builtins[builtin]) || (!builtin && !custom)) {
         return { type: 4, data: { content: t(i.locale, 'error.unknownCommand'), flags: 64 } };
       }
+      const refusal = await checkAccess(app.redis, gameId, bot, name, i);
+      if (refusal) return { type: 4, data: { content: refusal, flags: 64, allowed_mentions: { parse: [] } } };
 
       // Answer "thinking…" now (Discord allows 3 s), then do the work and edit that message.
       const ephemeral = custom?.ephemeral ?? false;

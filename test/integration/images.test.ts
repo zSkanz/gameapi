@@ -88,6 +88,45 @@ describe.skipIf(!DB_URL)('images (real Postgres + Redis)', () => {
     await call(app, 'PUT', `${I}/settings`, { ...t, body: { perUploaderPerDay: 20 } });
   });
 
+  it('codes expire after the game ttl, and a new picture replaces the uploader\'s previous one', async () => {
+    const s = await call(app, 'GET', `${I}/settings`, t);
+    expect(s.body.data).toMatchObject({ ttlSeconds: 3600, keepLatest: true });
+    const up = async (c: number, who = 'discord:keeper') => call(app, 'POST', I, { ...t, body: { data: await png(9, 9, [c, 10, 10]), uploaderId: who } });
+
+    const a = await up(50);
+    const left = Date.parse(a.body.data.expiresAt) - Date.now();
+    expect(left).toBeGreaterThan(3590_000);
+    expect(left).toBeLessThanOrEqual(3600_000);
+    expect(a.body.data.replaced).toEqual([]);
+    const b = await up(60);
+    expect(b.body.data.replaced).toEqual([a.body.data.code]);
+    expect((await call(app, 'GET', `${I}/${a.body.data.code}`, t)).body.error.code).toBe('IMAGE_NOT_FOUND');
+    expect((await up(70, 'discord:other')).body.data.replaced).toEqual([]); // someone else's stays
+    expect((await call(app, 'GET', `${I}/${b.body.data.code}`, t)).status).toBe(200);
+
+    // past its expiry: refused at once, purged later with its pixels
+    await app.pg.query(`UPDATE image_code SET expires_at = now() - interval '1 second' WHERE game_id = 'gi' AND code = $1`, [b.body.data.code]);
+    const gone = await call(app, 'GET', `${I}/${b.body.data.code}`, t);
+    expect(gone.status).toBe(410);
+    expect(gone.body.error.code).toBe('IMAGE_EXPIRED');
+    // the same picture again gets a fresh code instead of the dead one
+    const again = await up(60, 'discord:third');
+    expect(again.body.data.duplicate).toBe(false);
+    expect(again.body.data.code).not.toBe(b.body.data.code);
+    await app.pg.query(`UPDATE image_code SET expires_at = now() - interval '1 second' WHERE game_id = 'gi' AND code = $1`, [again.body.data.code]);
+    const { ImagesRepository } = await import('../../src/modules/images/images.repository');
+    expect(await new ImagesRepository(app.pg).purgeExpired()).toBe(1);
+    expect((await call(app, 'GET', `${I}/${again.body.data.code}/info`, t)).status).toBe(404);
+
+    // 0 = never expires; keepLatest off keeps every picture
+    await call(app, 'PUT', `${I}/settings`, { ...t, body: { ttlSeconds: 0, keepLatest: false } });
+    const c = await up(80);
+    const d = await up(90);
+    expect(c.body.data.expiresAt).toBeNull();
+    expect(d.body.data.replaced).toEqual([]);
+    await call(app, 'PUT', `${I}/settings`, { ...t, body: { ttlSeconds: 3600, keepLatest: true } });
+  });
+
   it('refuses junk, bad codes and private URLs', async () => {
     expect((await call(app, 'POST', I, { ...t, body: { data: Buffer.from('not an image').toString('base64') } })).body.error.code).toBe('IMAGE_UNREADABLE');
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>').toString('base64');

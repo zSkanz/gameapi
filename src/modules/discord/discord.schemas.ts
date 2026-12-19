@@ -45,6 +45,17 @@ export const CustomCommand = z
   });
 export type CustomCommand = z.infer<typeof CustomCommand>;
 
+/** Who may use a command: Discord role ids and channel ids. Empty = everyone / everywhere. */
+export const AccessRule = z
+  .object({ roles: z.array(Snowflake).max(25).default([]), channels: z.array(Snowflake).max(50).default([]) })
+  .strict();
+export type AccessRule = z.infer<typeof AccessRule>;
+/** Per command name, plus "*" for every command without its own rule. */
+export const Access = z
+  .record(z.string().regex(/^(\*|[-_\p{Ll}\p{Lo}\p{N}]{1,32})$/u, 'Use a command name or "*".'), AccessRule)
+  .refine((r) => Object.keys(r).length <= 60, { message: 'Too many access rules.' });
+export type Access = z.infer<typeof Access>;
+
 export const PutBotBody = z
   .object({
     applicationId: Snowflake,
@@ -56,6 +67,11 @@ export const PutBotBody = z
     permissions: z.array(z.enum(GAME_KEY_PERMISSIONS)).max(GAME_KEY_PERMISSIONS.length).optional(),
     builtins: z.object({ image: z.boolean(), leaderboard: z.boolean(), rap: z.boolean() }).strict().optional(),
     commands: z.array(CustomCommand).max(MAX_CUSTOM_COMMANDS).optional(),
+    access: Access.optional(),
+    /** Seconds one person waits between two commands (0 = no wait). */
+    cooldownSeconds: z.number().int().min(0).max(3600).optional(),
+    /** Most commands one person can run per minute. */
+    perMinute: z.number().int().min(1).max(120).optional(),
   })
   .strict();
 export type PutBotBody = z.infer<typeof PutBotBody>;

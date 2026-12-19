@@ -71,7 +71,7 @@ describe.skipIf(!DB_URL)('discord bots (real Postgres + Redis, Discord mocked)',
     const put = await call(app, 'PUT', B, {
       ...t,
       body: {
-        applicationId: APP_ID, publicKey: PUBLIC_HEX, botToken: 'x'.repeat(24) + '.' + 'y'.repeat(6) + '.' + 'z'.repeat(38),
+        applicationId: APP_ID, publicKey: PUBLIC_HEX, botToken: 'x'.repeat(24) + '.' + 'y'.repeat(6) + '.' + 'z'.repeat(38), cooldownSeconds: 0, perMinute: 120,
         commands: [{ name: 'hello', description: 'Say hello', scriptId: 'bot', path: '/hello', ephemeral: true, options: [{ name: 'who', description: 'Who', type: 'user', required: true }] }],
       },
     });
@@ -88,6 +88,7 @@ describe.skipIf(!DB_URL)('discord bots (real Postgres + Redis, Discord mocked)',
     const reg = discordCalls.find((c) => c.method === 'PUT')!;
     expect(reg.url).toBe(`https://discord.test/api/v10/applications/${APP_ID}/commands`);
     expect(reg.body.find((c: any) => c.name === 'hello').options[0]).toMatchObject({ type: 6, name: 'who', required: true });
+    expect(reg.body.every((c: any) => c.contexts?.[0] === 0)).toBe(true); // server only, no DMs
     expect((await call(app, 'GET', B, t)).body.data.lastSyncAt).toBeTruthy();
   });
 
@@ -114,6 +115,8 @@ describe.skipIf(!DB_URL)('discord bots (real Postgres + Redis, Discord mocked)',
     expect(embed.title).toMatch(/^Code: [A-Z0-9]{5}$/);
     expect(embed.description).toMatch(/Ready/);
     expect(edit.body.allowed_mentions).toEqual({ parse: [] });
+    expect(embed.fields.find((f: any) => f.name === 'Expires').value).toMatch(/^<t:\d+:R>$/);
+    expect(embed.description).toMatch(/before it expires/);
     const code = embed.title.slice(6);
     const info = await call(app, 'GET', `/v1/games/gd/images/${code}/info`, t);
     expect(info.body.data).toMatchObject({ uploaderId: 'discord:555555555555555555', label: 'Flag', width: 64, height: 32 });
@@ -158,6 +161,40 @@ route('POST', '/stock', async () => api.post('/stock/x/get', { expectedStock: 1 
     const st = command('stock');
     await signed(st);
     expect((await waitForEdit(st.token)).body.embeds[0].description).toMatch(/not allowed/);
+  });
+
+  it('limits commands by channel and role, and per person (cooldown, per minute)', async () => {
+    const base = { applicationId: APP_ID, publicKey: PUBLIC_HEX };
+    const bad = await call(app, 'PUT', B, { ...t, body: { ...base, access: { ghost: { roles: [], channels: [] } } } });
+    expect(bad.status).toBe(400);
+    const ok = await call(app, 'PUT', B, {
+      ...t,
+      body: { ...base, access: { '*': { channels: ['888888888888888888'] }, rap: { roles: ['777777777777777777'] } } },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.access).toEqual({ '*': { roles: [], channels: ['888888888888888888'] }, rap: { roles: ['777777777777777777'], channels: [] } });
+
+    const lb = (extra: object = {}) => ({ ...command('leaderboard', [{ name: 'by', type: 3, value: 'members' }]), ...extra });
+    const wrong = await signed(lb({ channel_id: '111111111111111111' }));
+    expect(wrong.json()).toMatchObject({ type: 4, data: { flags: 64, content: 'Use this command in <#888888888888888888>.' } });
+    expect((await signed(lb())).json()).toEqual({ type: 5, data: {} });
+    expect((await signed(lb({ guild_id: undefined }))).json().data.content).toBe('Use this command in the server.');
+
+    // rap has its own rule: a role, any channel
+    const rap = (roles: string[]) => ({ ...command('rap', [{ name: 'item', type: 3, value: 'dragon-sword' }]), channel_id: '222222222222222222', member: { user: { id: '444444444444444444' }, roles } });
+    expect((await signed(rap([]))).json().data.content).toMatch(/You need one of these roles.*<@&777777777777777777>/);
+    expect((await signed(rap(['777777777777777777']))).json()).toEqual({ type: 5, data: {} });
+
+    // anti-spam per person
+    await call(app, 'PUT', B, { ...t, body: { ...base, access: {}, cooldownSeconds: 30, perMinute: 2 } });
+    const as = (id: string) => ({ ...command('rap', [{ name: 'item', type: 3, value: 'dragon-sword' }]), member: { user: { id } } });
+    expect((await signed(as('333333333333333333'))).json().type).toBe(5);
+    expect((await signed(as('333333333333333333'))).json().data.content).toMatch(/^Slow down! Try again in \d+s\.$/);
+    expect((await signed(as('333333333333333334'))).json().type).toBe(5); // someone else is not affected
+    await call(app, 'PUT', B, { ...t, body: { ...base, cooldownSeconds: 0, perMinute: 2 } });
+    expect((await signed(as('333333333333333335'))).json().type).toBe(5);
+    expect((await signed(as('333333333333333335'))).json().type).toBe(5);
+    expect((await signed(as('333333333333333335'))).json().data.content).toMatch(/too fast/);
   });
 
   it('can be turned off and unlinked', async () => {

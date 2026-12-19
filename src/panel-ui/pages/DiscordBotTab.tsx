@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Bot, Plus, RefreshCw, Save, Trash2, Unlink } from 'lucide-react';
-import { discordApi, errorMessage, scriptsApi, type DiscordBot, type DiscordCommand, type DiscordOptionType } from '../api';
+import { discordApi, errorMessage, scriptsApi, type DiscordAccess, type DiscordBot, type DiscordCommand, type DiscordOptionType } from '../api';
 import { useAsync } from '../useAsync';
 import { Alert, CollapsibleCard, ConfirmModal, CopyButton, ErrorState, IconBtn, LoadingState, num, relTime, useToast } from '../ui';
 import type { GameContext } from './GameDetail';
@@ -78,10 +78,25 @@ function Guide({ url, linked }: { url: string; linked: boolean }) {
         <li>
           Invite the bot: <b>Installation</b> (or OAuth2 → URL Generator) with the <span className="mono">applications.commands</span> scope, and open the link.
         </li>
+        <li>
+          Done: everyone in the server can use the commands. Limit channels, roles and spam in <b>Who can use it</b> below. Nothing admin is reachable from Discord; the bot only
+          has the permissions you tick at the bottom.
+        </li>
       </ol>
     </CollapsibleCard>
   );
 }
+
+/** One "who can use it" row in the form: ids typed as comma or space separated lists. */
+interface RuleRow {
+  command: string;
+  roles: string;
+  channels: string;
+}
+const ids = (text: string) => text.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+const idsOk = (text: string) => ids(text).every((x) => /^\d{15,25}$/.test(x));
+const toRows = (a: DiscordAccess | undefined): RuleRow[] =>
+  Object.entries(a ?? {}).map(([command, r]) => ({ command, roles: r.roles.join(', '), channels: r.channels.join(', ') }));
 
 const emptyCommand = (): DiscordCommand => ({ name: '', description: '', scriptId: '', path: '/', ephemeral: false, options: [] });
 
@@ -95,6 +110,9 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
   const [perms, setPerms] = useState<string[]>(bot?.permissions ?? DEFAULT_PERMISSIONS);
   const [builtins, setBuiltins] = useState(bot?.builtins ?? { image: true, leaderboard: true, rap: true });
   const [commands, setCommands] = useState<DiscordCommand[]>(bot?.commands ?? []);
+  const [rules, setRules] = useState<RuleRow[]>(toRows(bot?.access));
+  const [cooldown, setCooldown] = useState(String(bot?.cooldownSeconds ?? 3));
+  const [perMinute, setPerMinute] = useState(String(bot?.perMinute ?? 10));
   const [busy, setBusy] = useState<'save' | 'sync' | 'unlink' | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [unlinking, setUnlinking] = useState(false);
@@ -106,7 +124,13 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
   const keyOk = /^[0-9a-fA-F]{64}$/.test(publicKey.trim());
   const guildOk = guildId.trim() === '' || /^\d{15,25}$/.test(guildId.trim());
   const commandsOk = commands.every((c) => NAME_RE.test(c.name) && c.description.trim() && c.scriptId && c.path.startsWith('/') && c.options.every((o) => NAME_RE.test(o.name) && o.description.trim()));
-  const valid = idOk && keyOk && guildOk && commandsOk;
+  const commandNames = ['*', ...BUILTINS.filter((b) => builtins[b.key]).map((b) => b.key), ...commands.map((c) => c.name).filter(Boolean)];
+  const liveRules = rules.filter((r) => commandNames.includes(r.command));
+  const rulesOk = liveRules.every((r) => idsOk(r.roles) && idsOk(r.channels)) && new Set(liveRules.map((r) => r.command)).size === liveRules.length;
+  const cd = Number(cooldown);
+  const pm = Number(perMinute);
+  const limitsOk = Number.isInteger(cd) && cd >= 0 && cd <= 3600 && Number.isInteger(pm) && pm >= 1 && pm <= 120;
+  const valid = idOk && keyOk && guildOk && commandsOk && rulesOk && limitsOk;
 
   const save = async () => {
     setBusy('save');
@@ -121,6 +145,9 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
         permissions: perms,
         builtins,
         commands: commands.map((c) => ({ ...c, description: c.description.trim(), options: c.options.map((o) => ({ ...o, description: o.description.trim() })) })),
+        access: Object.fromEntries(liveRules.map((r) => [r.command, { roles: ids(r.roles), channels: ids(r.channels) }])),
+        cooldownSeconds: cd,
+        perMinute: pm,
       });
       toast.success(bot ? 'Bot settings saved.' : 'Bot linked. Now paste the Interactions Endpoint URL in Discord and register the commands.');
       setToken('');
@@ -284,6 +311,56 @@ function BotForm({ gameId, bot, scriptIds, onSaved }: { gameId: string; bot: Dis
             </button>
           </div>
         ))}
+      </div>
+
+      <div className="card card-body stack">
+        <b>Who can use it</b>
+        <span className="hint">
+          The bot is public: everyone in your server can use its commands. Add a rule to limit a command (or all of them) to some channels or roles. Ids are copied with
+          Developer Mode on (right-click → Copy Channel ID / Copy Role ID). Empty = every channel / everyone.
+        </span>
+        {rules.map((r, i) => {
+          const set = (x: Partial<RuleRow>) => setRules(rules.map((y, j) => (j === i ? { ...y, ...x } : y)));
+          const stale = !commandNames.includes(r.command);
+          return (
+            <div key={i} className="row row-wrap" style={{ alignItems: 'flex-end' }}>
+              <div className="field" style={{ width: 170 }}>
+                <label className="label">Command</label>
+                <select className="select" value={r.command} onChange={(e) => set({ command: e.target.value })}>
+                  {[...new Set([...commandNames, r.command])].map((n) => <option key={n} value={n}>{n === '*' ? 'All commands' : `/${n}`}</option>)}
+                </select>
+              </div>
+              <div className="field" style={{ flex: '1 1 220px' }}>
+                <label className="label">Only in channels</label>
+                <input className={idsOk(r.channels) ? 'input mono' : 'input mono input-error'} value={r.channels} onChange={(e) => set({ channels: e.target.value })} placeholder="Any channel" />
+              </div>
+              <div className="field" style={{ flex: '1 1 220px' }}>
+                <label className="label">Only for roles</label>
+                <input className={idsOk(r.roles) ? 'input mono' : 'input mono input-error'} value={r.roles} onChange={(e) => set({ roles: e.target.value })} placeholder="Everyone" />
+              </div>
+              <IconBtn title="Remove rule" danger onClick={() => setRules(rules.filter((_, j) => j !== i))}><Trash2 size={14} /></IconBtn>
+              {stale ? <span className="hint">This command is gone: the rule is dropped on save.</span> : null}
+            </div>
+          );
+        })}
+        <button className="btn btn-sm btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={rules.length >= 60}
+          onClick={() => setRules([...rules, { command: commandNames.find((n) => !rules.some((r) => r.command === n)) ?? '*', roles: '', channels: '' }])}>
+          <Plus size={13} />
+          Add rule
+        </button>
+        {!rulesOk ? <span className="hint">One rule per command, and ids are 15-25 digits.</span> : null}
+        <div className="row row-wrap" style={{ alignItems: 'flex-start' }}>
+          <div className="field" style={{ width: 220 }}>
+            <label className="label" htmlFor="db-cd">Wait between commands (seconds)</label>
+            <input id="db-cd" className="input input-num" type="number" min={0} max={3600} value={cooldown} onChange={(e) => setCooldown(e.target.value)} />
+            <span className="hint">Per person. 0 = no wait.</span>
+          </div>
+          <div className="field" style={{ width: 220 }}>
+            <label className="label" htmlFor="db-pm">Commands per minute</label>
+            <input id="db-pm" className="input input-num" type="number" min={1} max={120} value={perMinute} onChange={(e) => setPerMinute(e.target.value)} />
+            <span className="hint">Per person, so nobody can flood the bot.</span>
+          </div>
+        </div>
       </div>
 
       <CollapsibleCard title="What the bot may do in this game" subtitle="Commands and the scripts they call act with exactly these permissions.">
