@@ -50,6 +50,8 @@ export interface GameCapabilities {
   imagesWrite: boolean;
   scripts: boolean;
   scriptsWrite: boolean;
+  relay: boolean;
+  relayWrite: boolean;
   projectUpdate: boolean;
   roles: boolean;
   audit: boolean;
@@ -252,6 +254,18 @@ export const api = {
     request<ApiKey>('PATCH', `${game(gameId)}/keys/${encodeURIComponent(keyId)}`, { body }),
   revokeKey: (gameId: string, keyId: string) =>
     request<{ keyId: string; label: string; revokedAt: string; effectiveWithinSeconds: number }>('POST', `${game(gameId)}/keys/${encodeURIComponent(keyId)}/revoke`),
+
+  // ---- webhook relay ----
+  relayTargets: (gameId: string, signal?: AbortSignal) => request<{ items: RelayTarget[] }>('GET', `${game(gameId)}/relay/targets`, sig(signal)),
+  putRelayTarget: (gameId: string, name: string, body: RelayTargetInput) =>
+    request<{ target: RelayTarget; created: boolean; signingSecret: string | null }>('PUT', `${game(gameId)}/relay/targets/${encodeURIComponent(name)}`, { body }),
+  deleteRelayTarget: (gameId: string, name: string) => request<{ removed: boolean }>('DELETE', `${game(gameId)}/relay/targets/${encodeURIComponent(name)}`),
+  testRelayTarget: (gameId: string, name: string) => request<{ id: number }>('POST', `${game(gameId)}/relay/targets/${encodeURIComponent(name)}/test`),
+  clearRelayPending: (gameId: string, name: string) =>
+    request<{ dropped: number }>('DELETE', `${game(gameId)}/relay/targets/${encodeURIComponent(name)}/pending`),
+  relayMessages: (gameId: string, query: { target?: string; status?: RelayStatus; limit?: number }, signal?: AbortSignal) =>
+    request<{ items: RelayMessage[] }>('GET', `${game(gameId)}/relay/messages`, { query, ...sig(signal) }),
+  retryRelayMessage: (gameId: string, id: number) => request<RelayMessage>('POST', `${game(gameId)}/relay/messages/${id}/retry`),
 
   // ---- discord webhook ----
   getWebhook: (gameId: string, signal?: AbortSignal) =>
@@ -714,7 +728,8 @@ export type Scope =
   | 'funnel:read'
   | 'funnel:write'
   | 'config:read'
-  | 'config:write';
+  | 'config:write'
+  | 'relay:send';
 
 /** Roblox's own documented caps — ours must match or we send requests that cannot succeed. */
 export const ROBLOX_TOPIC_MAX = 80;
@@ -938,6 +953,7 @@ export const ALL_SCOPES: Scope[] = [
   'funnel:write',
   'config:read',
   'config:write',
+  'relay:send',
 ];
 
 export interface ApiKey {
@@ -1189,4 +1205,50 @@ export interface WebhookRoute {
   lastOkAt: string | null;
   lastAttemptAt: string | null;
   updatedAt: string;
+}
+
+export type RelayStatus = 'pending' | 'sent' | 'failed';
+export interface RelayTarget {
+  name: string;
+  kind: 'discord' | 'generic';
+  /** Host only: the URL is a credential and never comes back. */
+  url: string;
+  enabled: boolean;
+  origin: 'panel' | 'direct';
+  allowMentions: boolean;
+  username: string | null;
+  avatarUrl: string | null;
+  signed: boolean;
+  pending: number;
+  sentCount: number;
+  failedCount: number;
+  blockedUntil: string | null;
+  lastStatus: number | null;
+  lastError: string | null;
+  lastOkAt: string | null;
+  lastAttemptAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface RelayTargetInput {
+  url?: string;
+  enabled?: boolean;
+  allowMentions?: boolean;
+  username?: string | null;
+  avatarUrl?: string | null;
+  rotateSecret?: boolean;
+}
+export interface RelayMessage {
+  id: number;
+  target: string;
+  status: RelayStatus;
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastStatus: number | null;
+  lastError: string | null;
+  sender: string | null;
+  createdAt: string;
+  doneAt: string | null;
+  preview: string;
 }

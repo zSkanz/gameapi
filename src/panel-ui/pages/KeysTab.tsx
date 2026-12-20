@@ -224,8 +224,9 @@ function CreateKeyDialog({
 }) {
   const [label, setLabel] = useState('');
   // config:write starts unticked: it changes what every live server reads, and most keys end up in
-  // a game script. Tick it for the bot or tool that is meant to publish.
-  const [scopes, setScopes] = useState<Scope[]>(ALL_SCOPES.filter((s) => s !== 'config:write'));
+  // a game script. Tick it for the bot or tool that is meant to publish. relay:send too: the
+  // webhook relay is optional, and a key that can post to any Discord webhook is opt-in.
+  const [scopes, setScopes] = useState<Scope[]>(ALL_SCOPES.filter((s) => s !== 'config:write' && s !== 'relay:send'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 

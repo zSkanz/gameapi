@@ -93,6 +93,7 @@ export function GameDetail() {
         {g.can.manage ? <Tab to="discord" label="Discord bot" /> : null}
         {g.can.funnel ? <Tab to="funnels" label="Funnels" count={g.funnels} /> : null}
         <Tab to="webhook" label="Discord log" />
+        {g.can.relay ? <Tab to="relay" label="Webhook relay" /> : null}
         {g.can.config ? <Tab to="config" label="Config" count={g.configs} /> : null}
         <Tab to="roblox" label="Roblox" />
         <Tab to="client" label="Client" />

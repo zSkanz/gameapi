@@ -34,6 +34,7 @@ describe('migrations', () => {
       'modules/discord/sql/024_discord_bot_access.sql',
       'modules/images/sql/025_image_expiry.sql',
       'modules/discord/sql/026_discord_bot_language.sql',
+      'modules/relay/sql/027_webhook_relay.sql',
     ]);
   });
 

@@ -42,6 +42,9 @@
 --   api:logOnboardingFunnelStep(player, 1, "Spawned")
 --   api:logFunnelStep(player, "Shop", sessionId, 2, "Opened item")
 --
+--   -- Discord (or any webhook) through the API, which Discord does not block like Roblox
+--   api:sendWebhook("purchases", { content = `{player.Name} bought the Dragon Sword` })
+--
 --   -- public Roblox data HttpService cannot reach (stats, users, groups, badges, passes)
 --   const info = api:getGameInfo()
 
@@ -133,6 +136,15 @@ export type ImageInfo = {
 	code: string, status: "pending" | "approved" | "rejected", width: number, height: number, bytes: number,
 	uploaderId: string?, label: string?, source: string?, loads: number, lastLoadAt: string?, createdAt: string,
 }
+
+-- Webhook relay. A message is a Discord webhook body ({ content, embeds, username, ... }), a
+-- plain string (sent as content), or any JSON table for a non-Discord target.
+export type RelayResult = { queued: boolean, id: number, target: string, replayed: boolean, pending: number }
+export type RelayMessage = {
+	id: number, target: string, status: "pending" | "sent" | "failed", attempts: number,
+	lastStatus: number?, lastError: string?, createdAt: string, doneAt: string?,
+}
+export type RelayOptions = { threadId: string? }
 
 -- Funnels. Roblox reads only these three custom fields and ignores anything else; so do we.
 export type CustomFields = { CustomField01: string?, CustomField02: string?, CustomField03: string? }
@@ -751,6 +763,59 @@ end
 function GameApi.runScript(self: GameApi, scriptId: string, method: string, path: string, body: any?): any
 	const route = if string.sub(path, 1, 1) == "/" then path else `/{path}`
 	return self:_request(string.upper(method), `/scripts/{encodeKey(scriptId)}/run{route}`, body)
+end
+
+-- ── Webhook relay ──────────────────────────────────────────────────────────────
+-- Discord blocks and rate-limits many requests that come straight from Roblox servers. Send
+-- through the API instead: it answers at once ("queued") and delivers from its own address,
+-- one message at a time per webhook, obeying Discord's limits and retrying on errors.
+-- Optional: nothing changes for a game that does not use it. The key needs "relay:send".
+--
+--   -- a target saved in the panel (Webhook relay tab): the URL stays on the server
+--   api:sendWebhook("purchases", { content = `{player.Name} bought {item}` })
+--   api:sendWebhook("logs", "Server started") -- a string is sent as content
+--
+--   -- or keep your existing Discord URL, no panel setup needed:
+--   api:sendDiscordWebhook(HttpService:GetSecret("discord_hook"), { embeds = { embed } })
+--
+-- Both yield until the message is queued (not delivered): wrap in task.spawn to never wait.
+
+const function relayBody(message: any): any
+	if type(message) == "string" then
+		return { content = message }
+	end
+	return message
+end
+
+const function relayPath(path: string, options: RelayOptions?): string
+	if options and options.threadId then
+		return `{path}?thread_id={HttpService:UrlEncode(options.threadId)}`
+	end
+	return path
+end
+
+-- Queue a message for a relay target created in the panel. Retries reuse one Idempotency-Key,
+-- so a timeout never posts the message twice. Raises RELAY_TARGET_NOT_FOUND,
+-- RELAY_TARGET_DISABLED, RELAY_INVALID_PAYLOAD (with the reason) or RELAY_QUEUE_FULL.
+function GameApi.sendWebhook(self: GameApi, target: string, message: any, options: RelayOptions?): RelayResult
+	const idempotencyKey = HttpService:GenerateGUID(false)
+	return self:_request("POST", relayPath(`/relay/{encodeKey(target)}`, options), relayBody(message), idempotencyKey)
+end
+
+-- Same, for a Discord webhook URL (https://discord.com/api/webhooks/<id>/<token>). Keep the
+-- URL in the Secrets Store: it lets anyone post as your webhook.
+function GameApi.sendDiscordWebhook(self: GameApi, webhookUrl: string, message: any, options: RelayOptions?): RelayResult
+	local id, token = string.match(webhookUrl, "/api/webhooks/(%d+)/([%w_%-]+)")
+	assert(id and token, "GameApi: not a Discord webhook URL (https://discord.com/api/webhooks/<id>/<token>)")
+	const threadId = string.match(webhookUrl, "[?&]thread_id=(%d+)")
+	const opts: RelayOptions = { threadId = if options and options.threadId then options.threadId else threadId }
+	const idempotencyKey = HttpService:GenerateGUID(false)
+	return self:_request("POST", relayPath(`/relay/discord/{id}/{token}`, opts), relayBody(message), idempotencyKey)
+end
+
+-- How a queued message went: status "pending", "sent" or "failed" (lastError says why).
+function GameApi.getWebhookMessage(self: GameApi, id: number): RelayMessage
+	return self:_request("GET", `/relay/messages/{string.format("%d", id)}`)
 end
 
 -- ── Roblox data ────────────────────────────────────────────────────────────────

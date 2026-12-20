@@ -31,6 +31,9 @@ export const PROJECT_PERMISSIONS = [
   'funnel:write',
   'config:read',
   'config:write',
+  'relay:read',
+  'relay:write',
+  'relay:send',
 ] as const;
 
 /**
@@ -54,6 +57,7 @@ export const GAME_KEY_PERMISSIONS = [
   'funnel:write',
   'config:read',
   'config:write',
+  'relay:send',
 ] as const;
 
 /** Only meaningful in global roles (platform administration). */
@@ -96,6 +100,9 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'funnel:write': 'Log funnel steps; rename and delete funnels.',
   'config:read': 'Read the published live config.',
   'config:write': 'Edit, publish and restore live configs.',
+  'relay:read': 'See webhook relay targets and the messages sent through them.',
+  'relay:write': 'Create, change and delete webhook relay targets; retry or drop messages.',
+  'relay:send': 'Send messages to Discord or other webhooks through the relay (game servers).',
   'projects:create': 'Create new projects.',
   'users:read': 'List and see every user.',
   'users:manage': 'Create, disable and reset users.',

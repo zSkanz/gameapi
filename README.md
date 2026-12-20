@@ -116,6 +116,23 @@ only act on members and roles ranked below you, and only grant permissions you h
 | `POST funnel/log` · `GET funnel` · `GET funnel/{name}` | Batched funnel steps (mirrors AnalyticsService), funnel list and conversion |
 | `GET config?knownVersion=N` | Live config values; only downloads when the version changed |
 | `GET roblox/universes` · `roblox/users` · `roblox/groups/{id}` · … | Public Roblox data a game server cannot fetch itself (cached) |
+| `POST relay/{target}` · `POST relay/discord/{id}/{token}` | Webhook relay: queue a Discord (or any webhook) message, delivered from the API |
+| `GET relay/messages/{id}` | How a relayed message went (pending, sent, failed + reason) |
+
+**Webhook relay (optional).** Discord blocks and rate-limits many requests coming straight
+from Roblox servers. A game can send through the API instead: `POST relay/{target}` with a
+normal Discord webhook body (or any JSON for a non-Discord target) answers at once with a
+message id, and a delivery worker in every API process sends it from the API's own address.
+Targets are saved in the panel (**Webhook relay** tab), so the webhook URL never sits in game
+code; `POST relay/discord/{id}/{token}` is a drop-in for an existing Discord URL with no setup.
+Delivery is one message at a time per webhook, in order, follows Discord's
+`X-RateLimit-*` headers and 429 `retry_after`, retries 5xx and timeouts with backoff (6
+attempts), and turns a target off when Discord says the webhook was deleted (so dead webhooks
+never pile up invalid requests against the API's IP). Bodies are checked against Discord's
+limits before queueing, `allowed_mentions` is forced off unless the target allows mentions,
+and non-Discord targets are signed (`X-GameApi-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`).
+Up to 1,000 messages can wait per game; delivered and failed ones are kept 24 hours. The key
+needs `relay:send` (unticked by default on new keys).
 
 Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and
 429/503 send `Retry-After`.
@@ -141,6 +158,10 @@ const api = GameApi.new({
 })
 api:getOrCreate("excalibur", 1000)
 const ok, result = pcall(api.decrease, api, "excalibur", 1)
+
+-- Discord through the API (webhook relay): returns as soon as it is queued
+api:sendWebhook("purchases", { content = `{player.Name} bought the Dragon Sword` })
+api:sendDiscordWebhook(HttpService:GetSecret("discord_hook"), "Server started")
 ```
 
 ## Admin panel
@@ -166,7 +187,7 @@ call the same routes as the API (`/v1/panel/admin/*` is `/v1/*` behind the panel
 the same permission checks apply.
 
 Inside a game, each tab and button follows the person's role in the game's project (stock,
-serials, API keys, groups, RAP, funnels, configs, Discord log, Roblox link). Keys minted in the panel are
+serials, API keys, groups, RAP, funnels, configs, Discord log, webhook relay, Roblox link). Keys minted in the panel are
 pinned to that one game. Stock keys, serials, funnels and games are soft-deleted first and
 can be restored; purging (irreversible) needs full control of the project.
 

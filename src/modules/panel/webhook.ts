@@ -93,7 +93,7 @@ export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [We
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
   Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'Discord bot': 'config', 'API keys': 'keys', Access: 'access', Project: 'access',
-  Config: 'config', Funnels: 'funnels', Roblox: 'roblox',
+  Config: 'config', Funnels: 'funnels', Roblox: 'roblox', 'Webhook relay': 'game',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
 
@@ -435,6 +435,28 @@ export function describeAction(ctx: ActionContext): Described | null {
   if (r.endsWith('/images/:code') && m === 'DELETE') {
     return D({ emoji: '🗑️', title: 'Image deleted', category: 'Images', tab: 'images', colour: COLOUR.danger, text: `deleted the image ${code(ctx.params.code)}; the code no longer works in game`, fields: [f('Code', code(ctx.params.code))] });
   }
+
+  // ---- webhook relay ----
+  if (r.endsWith('/relay/targets/:target') && m === 'PUT') {
+    // Never the URL (a bearer secret) nor the signing secret: the name, kind and switches only.
+    const created = res.created === true;
+    const t = obj(res.target);
+    return D({
+      emoji: '📡', title: created ? 'Relay target created' : 'Relay target changed', category: 'Webhook relay', tab: 'relay', colour: created ? COLOUR.create : COLOUR.edit,
+      text: `${created ? 'created' : 'changed'} the relay target ${code(ctx.params.target)}`,
+      fields: [
+        f('Target', code(ctx.params.target)), f('Kind', t.kind === 'discord' ? 'Discord' : 'Other webhook'), f('On', t.enabled === false ? 'No' : 'Yes'),
+        ...(b.url !== undefined ? [f('URL', 'Changed')] : []), ...(b.rotateSecret === true ? [f('Signing secret', 'Replaced')] : []),
+      ],
+    });
+  }
+  if (r.endsWith('/relay/targets/:target') && m === 'DELETE') {
+    return D({ emoji: '🗑️', title: 'Relay target deleted', category: 'Webhook relay', tab: 'relay', colour: COLOUR.danger, text: `deleted the relay target ${code(ctx.params.target)}; sends to it now fail`, fields: [f('Target', code(ctx.params.target))] });
+  }
+  if (r.endsWith('/relay/targets/:target/pending')) {
+    return D({ emoji: '🧹', title: 'Relay queue cleared', category: 'Webhook relay', tab: 'relay', colour: COLOUR.danger, text: `dropped ${n(res.dropped)} waiting messages of ${code(ctx.params.target)}`, fields: [f('Target', code(ctx.params.target)), f('Dropped', n(res.dropped))] });
+  }
+  if (r.includes('/relay/')) return null; // tests, retries and sends: the relay's own list shows them
 
   // ---- discord bot ----
   if (/\/discord-bot\/?$/.test(r) && m === 'PUT') {
