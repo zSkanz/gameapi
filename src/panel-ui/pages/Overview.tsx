@@ -3,7 +3,7 @@ import { ArrowRight, Boxes, FolderKanban, KeyRound, Package, Plus, Users } from 
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useAsync } from '../useAsync';
-import { EmptyState, ErrorState, LoadingState, StatCard, num } from '../ui';
+import { EmptyState, ErrorState, LoadingState, PageHeader, StatCard, num } from '../ui';
 import { AuditList } from './AuditLog';
 
 /** Landing page: what exists, what changed lately, and the shortest path to the common jobs. */
@@ -28,26 +28,18 @@ export function Overview() {
 
   return (
     <div className="page">
-      <section className="welcome">
-        <h1>Welcome back{name ? `, ${name}` : ''}</h1>
-        <p>Everything your games run on, in one place: projects and the people in them, game data, groups, RAP and the keys your servers use.</p>
-        <div className="row row-wrap" style={{ marginTop: 'var(--sp-4)' }}>
-          <Link className="btn" to="/projects">
-            <FolderKanban size={14} />
-            Projects
-          </Link>
-          <Link className="btn" to="/games">
-            <Boxes size={14} />
-            Games
-          </Link>
-          {projects.data?.canCreateProject ? (
-            <Link className="btn" to="/projects?new=1">
+      <PageHeader
+        title="Overview"
+        sub={`Welcome back${name ? `, ${name}` : ''}. Your projects, games and what changed lately.`}
+        actions={
+          projects.data?.canCreateProject ? (
+            <Link className="btn btn-primary" to="/projects?new=1">
               <Plus size={14} />
               New project
             </Link>
-          ) : null}
-        </div>
-      </section>
+          ) : null
+        }
+      />
 
       <div className="stats">
         <StatCard label="Projects" value={projects.data ? num(projectItems.length) : '…'} icon={<FolderKanban size={15} />} />
@@ -55,21 +47,19 @@ export function Overview() {
           label="Games"
           value={games.data ? num(games.data.total) : '…'}
           icon={<Boxes size={15} />}
-          tone="violet"
+         
         />
         <StatCard
           label="Stock and serial keys"
           value={games.data ? num(totals.stock + totals.serial) : '…'}
           hint={games.data ? `${num(totals.stock)} stock, ${num(totals.serial)} serial` : undefined}
           icon={<Package size={15} />}
-          tone="ok"
         />
         <StatCard
           label="People with access"
           value={projects.data ? num(members) : '…'}
           hint={projects.data ? `${num(keys)} active project keys` : undefined}
           icon={<Users size={15} />}
-          tone="warn"
         />
       </div>
 
@@ -137,7 +127,7 @@ export function Overview() {
                     <div className="list-main">
                       <div className="list-title">{p.name}</div>
                       <div className="list-meta">
-                        {num(p.counts.games)} games · {num(p.counts.members)} people
+                        {num(p.counts.games)} {p.counts.games === 1 ? 'game' : 'games'} · {num(p.counts.members)} {p.counts.members === 1 ? 'person' : 'people'}
                       </div>
                     </div>
                     {p.status !== 'active' ? <span className="badge badge-warn">{p.status}</span> : null}

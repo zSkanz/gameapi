@@ -13,12 +13,14 @@ import {
   ErrorState,
   LoadingState,
   Modal,
+  PageHeader,
   Pager,
   SearchInput,
   Spinner,
   TimeCell,
   num,
   useToast,
+  TableWrap,
 } from '../ui';
 
 const LIMIT = 50;
@@ -45,12 +47,21 @@ export function Games() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Games</h1>
-          <div className="page-sub">Every registered tenant and what it holds.</div>
-        </div>
-        <div className="row">
+      <PageHeader
+        title="Games"
+        sub="Every game you can open and what it holds."
+        actions={
+          canCreate ? (
+            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Plus size={14} />
+              New game
+            </button>
+          ) : null
+        }
+      />
+
+      <div className="stack">
+        <div className="row row-wrap">
           <SearchInput value={q} onChange={(v) => { setQ(v); setOffset(0); }} placeholder="Search games…" />
           <label className="check">
             <input
@@ -60,17 +71,10 @@ export function Games() {
             />
             Show deleted
           </label>
-          {canCreate ? (
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
-              <Plus size={14} />
-              New game
-            </button>
-          ) : null}
         </div>
-      </div>
 
-      <div className="card">
-        {games.loading ? (
+      <div className={games.loading && games.data ? 'card is-busy' : 'card'}>
+        {games.loading && !games.data ? (
           <LoadingState label="Loading games…" />
         ) : games.error ? (
           <ErrorState error={games.error} retry={games.reload} />
@@ -95,7 +99,7 @@ export function Games() {
           />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -116,10 +120,12 @@ export function Games() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={games.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}
+      </div>
+
       </div>
 
       {creating ? (

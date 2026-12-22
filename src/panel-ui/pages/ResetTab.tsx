@@ -4,7 +4,7 @@ import { Eraser, History, RotateCcw } from 'lucide-react';
 import { api, type ResetItem, type ResetJob } from '../api';
 import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAsync } from '../useAsync';
-import { Alert, ConfirmModal, EmptyState, ErrorState, LoadingState, Spinner, TimeCell, num, useSubmit, useToast } from '../ui';
+import { Alert, ConfirmModal, EmptyState, ErrorState, LoadingState, Spinner, TimeCell, num, useSubmit, useToast, TableWrap } from '../ui';
 import type { GameContext } from './GameDetail';
 
 const ITEM: Record<ResetItem, { label: string; about: string }> = {
@@ -114,7 +114,7 @@ function ResetContent() {
         ) : !info.data ? (
           <LoadingState label="Counting…" />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -155,7 +155,7 @@ function ResetContent() {
                       </td>
                       <td style={empty ? { opacity: 0.55 } : undefined}>
                         <div className="cell-strong">{ITEM[r.item].label}</div>
-                        <div className="list-meta">{ITEM[r.item].about}</div>
+                        <div className="list-meta cell-text">{ITEM[r.item].about}</div>
                       </td>
                       <td className="num">{plus(r.count, r.capped && r.count > 0)}</td>
                       <td className="num" title="Every row erased, history and details included">{empty ? <span className="list-meta">nothing</span> : plus(r.records, r.capped)}</td>
@@ -164,7 +164,7 @@ function ResetContent() {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 
@@ -235,7 +235,7 @@ function HistoryCard({ jobs, error, loading, retry, busy, onRestore }: { jobs: R
       ) : jobs.length === 0 ? (
         <EmptyState title="Nothing erased yet" msg="Each reset shows up here with its backup." />
       ) : (
-        <div className="table-wrap">
+        <TableWrap>
           <table className="table">
             <thead>
               <tr>
@@ -271,7 +271,7 @@ function HistoryCard({ jobs, error, loading, retry, busy, onRestore }: { jobs: R
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </div>
   );

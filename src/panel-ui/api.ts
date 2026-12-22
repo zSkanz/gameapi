@@ -475,7 +475,7 @@ export const api = {
     request<Paged<Group>>('GET', `${game(gameId)}/groups`, { query, ...sig(signal) }),
   groupLeaderboard: (
     gameId: string,
-    query: { by: string; kind?: string; search?: string; order?: 'desc' | 'asc'; limit: number; offset: number },
+    query: { by: string; kind?: string; search?: string; order?: 'desc' | 'asc'; sort?: string; sortOrder?: 'asc' | 'desc'; limit: number; offset: number },
     signal?: AbortSignal,
   ) => request<GroupLeaderboard>('GET', `${game(gameId)}/groups/leaderboard`, { query, ...sig(signal) }),
   getGroup: (gameId: string, groupId: string, signal?: AbortSignal) =>

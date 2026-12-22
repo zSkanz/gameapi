@@ -201,7 +201,7 @@ export function LineChart({ points }: { points: ChartPoint[] }) {
           </div>
           <div className="chart-tip-meta">{hp.title}</div>
           <div className="chart-tip-meta">
-            {hp.completed.toLocaleString()} of {hp.entrants.toLocaleString()} finished
+            {hp.completed.toLocaleString('en-US')} of {hp.entrants.toLocaleString('en-US')} finished
           </div>
         </div>
       ) : null}
@@ -242,8 +242,8 @@ export function LineChart({ points }: { points: ChartPoint[] }) {
           {points.map((p) => (
             <tr key={p.title}>
               <td>{p.title}</td>
-              <td>{p.entrants.toLocaleString()}</td>
-              <td>{p.completed.toLocaleString()}</td>
+              <td>{p.entrants.toLocaleString('en-US')}</td>
+              <td>{p.completed.toLocaleString('en-US')}</td>
               <td>{pct(p.value)}</td>
               <td>{p.partial ? 'still filling' : 'final'}</td>
             </tr>

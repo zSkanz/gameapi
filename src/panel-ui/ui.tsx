@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from 'react';
@@ -311,13 +312,77 @@ export function Spinner({ size = 16 }: { size?: number }) {
   return <Loader2 size={size} className="spin" aria-hidden />;
 }
 
-export function LoadingState({ label = 'Loading…' }: { label?: string }) {
+/**
+ * Placeholder rows the size of the real ones, so nothing jumps when the data lands. They fade in
+ * late: a fast response shows no loading state at all. `spinner` is for waits with no shape yet.
+ */
+export function LoadingState({ label = 'Loading…', spinner }: { label?: string; spinner?: boolean }) {
+  if (spinner) {
+    return (
+      <div className="state" role="status">
+        <Spinner size={20} />
+        <div className="state-msg">{label}</div>
+      </div>
+    );
+  }
   return (
-    <div className="state">
-      <Spinner size={20} />
-      <div className="state-msg">{label}</div>
+    <div className="skeleton" role="status">
+      <span className="sr-only">{label}</span>
+      {[62, 48, 70, 40, 56].map((w) => (
+        <div key={w} className="skeleton-row" aria-hidden>
+          <span style={{ width: `${w / 2}%` }} />
+          <span style={{ width: `${(100 - w) / 3}%` }} />
+          <span style={{ width: '9%' }} />
+        </div>
+      ))}
     </div>
   );
+}
+
+/**
+ * The frame around every table. While the table fits, it adds nothing, so the header can stick to
+ * the top of the page. When it does not fit, this scrolls sideways inside the card, with the
+ * first column pinned — measured, because the content decides the width, not the screen.
+ */
+export function TableWrap({ children, style }: { children: ReactNode; style?: CSSProperties }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    const table = el?.querySelector('table');
+    if (!el || !table) return;
+    const measure = () => setOverflow(table.offsetWidth > el.clientWidth + 1);
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(table);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`table-wrap${overflow ? ' is-overflowing' : ''}${style?.maxHeight ? ' is-capped' : ''}`}
+      style={style}
+      // A keyboard needs a way to scroll what a mouse can drag.
+      tabIndex={overflow ? 0 : undefined}
+      role={overflow ? 'region' : undefined}
+      aria-label={overflow ? 'Table, scrolls sideways' : undefined}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** The browser tab's title, so several open panels can be told apart. */
+export function useTitle(title: string | undefined) {
+  useEffect(() => {
+    if (!title) return;
+    document.title = `${title} · GameApi`;
+    return () => {
+      document.title = 'GameApi Panel';
+    };
+  }, [title]);
 }
 
 export function EmptyState({ title, msg, action }: { title: string; msg?: string; action?: ReactNode }) {
@@ -452,7 +517,7 @@ export function Pager({
   return (
     <div className="pager">
       <span>
-        {from}–{to} of {total.toLocaleString()}
+        {from}–{to} of {total.toLocaleString(LOCALE)}
       </span>
       <div className="row">
         <button className="btn btn-sm" disabled={offset === 0} onClick={() => onOffset(Math.max(0, offset - limit))}>
@@ -468,13 +533,15 @@ export function Pager({
 
 /** Copy that degrades honestly: clipboard writes fail under permission policy, and a secret
  *  shown once must never leave the user believing they have it when they do not. */
-export function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) {
+export function CopyButton({ value, label = 'Copy', iconOnly }: { value: string; label?: string; iconOnly?: boolean }) {
   const [done, setDone] = useState(false);
   const toast = useToast();
   return (
     <button
       type="button"
-      className="btn btn-sm"
+      className={iconOnly ? 'btn btn-sm btn-icon btn-ghost' : 'btn btn-sm'}
+      title={iconOnly ? label : undefined}
+      aria-label={iconOnly ? label : undefined}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
@@ -486,10 +553,13 @@ export function CopyButton({ value, label = 'Copy' }: { value: string; label?: s
       }}
     >
       {done ? <Check size={13} /> : <Copy size={13} />}
-      {done ? 'Copied' : label}
+      {iconOnly ? null : done ? 'Copied' : label}
     </button>
   );
 }
+
+/** The panel is written in English, so its dates and numbers are too, whatever the browser speaks. */
+const LOCALE = 'en-US';
 
 export function relTime(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -504,7 +574,7 @@ export function relTime(iso: string | null | undefined): string {
     [31536000, 'month'],
     [Infinity, 'year'],
   ];
-  const fmt = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const fmt = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' });
   let prev = 1;
   for (const [limit, unit] of table) {
     if (Math.abs(secs) < limit) return fmt.format(-Math.round(secs / prev), unit);
@@ -516,7 +586,7 @@ export function relTime(iso: string | null | undefined): string {
 export function absTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString() : '';
+  return Number.isFinite(d.getTime()) ? d.toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' }) : '';
 }
 
 /** Relative in the cell, exact on hover — a list is scanned, an incident is investigated. */
@@ -525,7 +595,7 @@ export function TimeCell({ iso }: { iso: string | null | undefined }) {
 }
 
 export function num(n: number | null | undefined): string {
-  return n === null || n === undefined ? '—' : n.toLocaleString();
+  return n === null || n === undefined ? '—' : n.toLocaleString(LOCALE);
 }
 
 // ---- shared form chrome ----
@@ -637,6 +707,7 @@ export function PageHeader({
   sub?: ReactNode;
   actions?: ReactNode;
 }) {
+  useTitle(typeof title === 'string' ? title : undefined);
   return (
     <div className="page-head">
       <div style={{ minWidth: 0 }}>
@@ -644,7 +715,7 @@ export function PageHeader({
         <h1 className="page-title">{title}</h1>
         {sub ? <div className="page-sub">{sub}</div> : null}
       </div>
-      {actions ? <div className="row row-wrap">{actions}</div> : null}
+      {actions ? <div className="page-actions">{actions}</div> : null}
     </div>
   );
 }
@@ -677,4 +748,17 @@ export function StatCard({
 /** A permission or scope string as a compact chip. */
 export function PermChip({ p }: { p: string }) {
   return <span className={`chip${p === '*' ? ' chip-accent' : ''}`}>{p === '*' ? 'everything' : p}</span>;
+}
+
+/** One block of a settings page: what it is on the left, the controls on the right. */
+export function SettingsSection({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="settings-section">
+      <div>
+        <h2 className="settings-title">{title}</h2>
+        {about ? <p className="settings-about">{about}</p> : null}
+      </div>
+      <div className="stack">{children}</div>
+    </section>
+  );
 }

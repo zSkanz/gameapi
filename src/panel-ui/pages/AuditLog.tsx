@@ -4,7 +4,7 @@ import { api, type AuditEntry, type AuditQuery, type Paged } from '../api';
 import { SortTh, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { useDebounced } from '../useDebounced';
-import { EmptyState, ErrorState, LoadingState, PageHeader, Pager, SearchInput, TimeCell, relTime } from '../ui';
+import { EmptyState, ErrorState, LoadingState, PageHeader, Pager, SearchInput, TimeCell, relTime, TableWrap } from '../ui';
 
 const LIMIT = 50;
 
@@ -52,7 +52,7 @@ export function AuditTable({
 }) {
   const [action, setAction] = useState('');
   const [offset, setOffset] = useState(0);
-  const [sort, onSort] = useSort<'when' | 'action' | 'who' | 'project' | 'target'>('when', 'desc', () => setOffset(0));
+  const [sort, onSort] = useSort<'when' | 'action' | 'who' | 'project' | 'target' | 'details'>('when', 'desc', () => setOffset(0));
   const filter = useDebounced(action.trim(), 300);
   const audit = useAsync(
     (signal) => load({ limit: LIMIT, offset, ...sort, ...(filter ? { action: filter } : {}) }, signal),
@@ -64,8 +64,8 @@ export function AuditTable({
       <div className="row row-wrap">
         <SearchInput value={action} onChange={(v) => { setAction(v); setOffset(0); }} placeholder="Filter by action, e.g. member.add" />
       </div>
-      <div className="card">
-        {audit.loading ? (
+      <div className={audit.loading && audit.data ? 'card is-busy' : 'card'}>
+        {audit.loading && !audit.data ? (
           <LoadingState label="Loading activity…" />
         ) : audit.error ? (
           <ErrorState error={audit.error} retry={audit.reload} />
@@ -73,7 +73,7 @@ export function AuditTable({
           <EmptyState title={filter ? 'No entries for that action' : 'No activity yet'} msg="Changes to projects, people, roles and keys are recorded here." />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -82,7 +82,7 @@ export function AuditTable({
                     <SortTh label="Who" k="who" text state={sort} onSort={onSort} />
                     {showProject ? <SortTh label="Project" k="project" text state={sort} onSort={onSort} /> : null}
                     <SortTh label="Target" k="target" text state={sort} onSort={onSort} />
-                    <th>Details</th>
+                    <SortTh label="Details" k="details" text state={sort} onSort={onSort} />
                   </tr>
                 </thead>
                 <tbody>
@@ -116,7 +116,7 @@ export function AuditTable({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={audit.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}

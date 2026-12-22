@@ -22,6 +22,7 @@ import {
   num,
   useSubmit,
   useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -125,7 +126,7 @@ task.spawn(api.sendWebhook, api, "${firstName}", "Round ended")`;
             msg="Add a Discord webhook URL here and send to it by name from the game, or just call sendDiscordWebhook with your URL: it shows up here on the first message."
           />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -211,7 +212,7 @@ task.spawn(api.sendWebhook, api, "${firstName}", "Round ended")`;
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 
@@ -455,7 +456,7 @@ function MessagesCard({ gameId, targets, canWrite, nonce }: { gameId: string; ta
       ) : rows.length === 0 ? (
         <EmptyState title="Nothing sent yet" msg="Messages from the last 24 hours show here, with why any of them failed." />
       ) : (
-        <div className="table-wrap">
+        <TableWrap>
           <table className="table">
             <thead>
               <tr>
@@ -501,7 +502,7 @@ function MessagesCard({ gameId, targets, canWrite, nonce }: { gameId: string; ta
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </div>
   );

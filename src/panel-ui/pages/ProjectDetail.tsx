@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
-import { Boxes, ChevronRight, KeyRound, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react';
+import { ChevronRight, KeyRound, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import { api, type AccessRole, type Member, type Project, type ProjectKey } from '../api';
 import { useAuth } from '../auth';
 import { useAsync } from '../useAsync';
@@ -17,11 +17,13 @@ import {
   Pager,
   PermChip,
   SecretModal,
-  StatCard,
+  SettingsSection,
+  CopyButton,
   TimeCell,
   num,
   useSubmit,
   useToast,
+  TableWrap,
 } from '../ui';
 import { AuditTable } from './AuditLog';
 
@@ -56,26 +58,26 @@ export function ProjectDetail() {
         eyebrow={
           <>
             <Link to="/projects">Projects</Link>
-            <ChevronRight size={12} />
+            <ChevronRight size={12} aria-hidden />
             <span>{project.name}</span>
           </>
         }
         title={project.name}
         sub={
-          <span className="row">
-            <span className="mono">{project.projectId}</span>
+          <span className="meta-line">
             <span className={`badge ${project.status === 'active' ? 'badge-ok' : 'badge-warn'}`}>{project.status}</span>
+            <span className="meta-id">
+              <span className="mono">{project.projectId}</span>
+              <CopyButton value={project.projectId} label="Copy project id" iconOnly />
+            </span>
+            <span>
+              Created <TimeCell iso={project.createdAt} />
+            </span>
           </span>
         }
       />
 
-      <div className="stats">
-        <StatCard label="Games" value={num(project.counts.games)} icon={<Boxes size={15} />} />
-        <StatCard label="People" value={num(project.counts.members)} icon={<UserPlus size={15} />} tone="violet" />
-        <StatCard label="Active project keys" value={num(project.counts.apiKeys)} icon={<KeyRound size={15} />} tone="ok" />
-      </div>
-
-      <nav className="tabs">
+      <nav className="tabs" aria-label="Project sections">
         <Tab to="games" label="Games" count={project.counts.games} />
         {can.members ? <Tab to="members" label="People" count={project.counts.members} /> : null}
         {can.members ? <Tab to="roles" label="Roles" /> : null}
@@ -84,7 +86,8 @@ export function ProjectDetail() {
         {can.projectUpdate ? <Tab to="settings" label="Settings" /> : null}
       </nav>
 
-      <Outlet context={{ project, reload: projects.reload } satisfies ProjectContext} />
+      {/* Keyed by project, so no tab carries its page or an open dialog into another one. */}
+      <Outlet key={project.projectId} context={{ project, reload: projects.reload } satisfies ProjectContext} />
     </div>
   );
 }
@@ -93,7 +96,7 @@ function Tab({ to, label, count }: { to: string; label: string; count?: number }
   return (
     <NavLink to={to} className={({ isActive }) => `tab${isActive ? ' active' : ''}`}>
       {label}
-      {count === undefined ? null : <span className="tab-count">{count.toLocaleString()}</span>}
+      {count === undefined ? null : <span className="tab-count">{count.toLocaleString('en-US')}</span>}
     </NavLink>
   );
 }
@@ -126,8 +129,8 @@ export function ProjectGamesTab() {
           </button>
         ) : null}
       </div>
-      <div className="card">
-        {games.loading ? (
+      <div className={games.loading && games.data ? 'card is-busy' : 'card'}>
+        {games.loading && !games.data ? (
           <LoadingState />
         ) : games.error ? (
           <ErrorState error={games.error} retry={games.reload} />
@@ -135,7 +138,7 @@ export function ProjectGamesTab() {
           <EmptyState title="No games in this project" msg="Register a game to start storing its data." />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -169,7 +172,7 @@ export function ProjectGamesTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={games.data.total} limit={50} offset={offset} onOffset={setOffset} />
           </>
         )}
@@ -267,8 +270,8 @@ export function ProjectMembersTab() {
           </button>
         ) : null}
       </div>
-      <div className="card">
-        {members.loading ? (
+      <div className={members.loading && members.data ? 'card is-busy' : 'card'}>
+        {members.loading && !members.data ? (
           <LoadingState />
         ) : members.error ? (
           <ErrorState error={members.error} retry={members.reload} />
@@ -276,7 +279,7 @@ export function ProjectMembersTab() {
           <EmptyState title="Nobody here yet" />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -334,7 +337,7 @@ export function ProjectMembersTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={members.data.total} limit={100} offset={offset} onOffset={setOffset} />
           </>
         )}
@@ -438,13 +441,13 @@ export function ProjectRolesTab() {
           </button>
         ) : null}
       </div>
-      <div className="card">
-        {roles.loading ? (
+      <div className={roles.loading && roles.data ? 'card is-busy' : 'card'}>
+        {roles.loading && !roles.data ? (
           <LoadingState />
         ) : roles.error ? (
           <ErrorState error={roles.error} retry={roles.reload} />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -488,7 +491,7 @@ export function ProjectRolesTab() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 
@@ -658,15 +661,15 @@ export function ProjectKeysTab() {
           </button>
         ) : null}
       </div>
-      <div className="card">
-        {keys.loading ? (
+      <div className={keys.loading && keys.data ? 'card is-busy' : 'card'}>
+        {keys.loading && !keys.data ? (
           <LoadingState />
         ) : keys.error ? (
           <ErrorState error={keys.error} retry={keys.reload} />
         ) : items.length === 0 ? (
           <EmptyState title="No project keys" msg="Game servers authenticate with a key. Create one and store it as a Roblox secret." />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -712,7 +715,7 @@ export function ProjectKeysTab() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 
@@ -805,11 +808,9 @@ export function ProjectSettingsTab() {
   });
 
   return (
-    <div className="stack" style={{ maxWidth: 640 }}>
+    <div className="settings">
+      <SettingsSection title="General" about="The name people see in the panel. The project id is what keys and servers use, and it never changes.">
       <form className="card" onSubmit={(e) => void save.submit(e)}>
-        <div className="card-head">
-          <span className="card-title">General</span>
-        </div>
         <div className="card-body stack">
           {save.error ? <Alert>{String((save.error as Error).message)}</Alert> : null}
           <div className="field">
@@ -832,12 +833,14 @@ export function ProjectSettingsTab() {
           </div>
         </div>
       </form>
+      </SettingsSection>
 
+      <SettingsSection
+        title={project.status === 'active' ? 'Disable project' : 'Enable project'}
+        about="Affects every game server that uses this project."
+      >
       <div className="card">
-        <div className="card-head">
-          <span className="card-title">{project.status === 'active' ? 'Disable project' : 'Enable project'}</span>
-        </div>
-        <div className="card-body row">
+        <div className="card-body row row-stack">
           <span style={{ color: 'var(--fg-muted)' }}>
             {project.status === 'active'
               ? 'A disabled project keeps its data, but its keys and games stop answering game servers.'
@@ -849,6 +852,7 @@ export function ProjectSettingsTab() {
           </button>
         </div>
       </div>
+      </SettingsSection>
 
       {confirmStatus ? (
         <ConfirmModal

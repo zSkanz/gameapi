@@ -1,11 +1,14 @@
 import type { Pool, PoolClient } from 'pg';
 import { orderBy, type SortColumns, type SortOrder } from '../../core/http/sorting';
 
-const STOCK_COLUMNS: SortColumns<'key' | 'stock' | 'max' | 'state'> = {
+type StockSort = 'key' | 'stock' | 'max' | 'state' | 'linked';
+const STOCK_COLUMNS: SortColumns<StockSort> = {
   key: ['s.stock_key', 'asc'],
   stock: ['s.current_stock', 'desc'],
   max: ['s.max_stock', 'desc'],
   state: ['(s.deleted_at IS NOT NULL)', 'asc'],
+  // How many live serials point at the key. Only evaluated when this sort is asked for.
+  linked: ['(SELECT COUNT(*) FROM serial x WHERE x.game_id = s.game_id AND x.stock_key = s.stock_key AND x.deleted_at IS NULL)', 'desc'],
 };
 import { Errors } from '../../core/errors/app-error';
 import { paginate, withTx } from '../../core/db/tx';
@@ -276,7 +279,7 @@ export class StockRepository {
     limit: number,
     offset: number,
     includeDeleted = false,
-    sort: { sort?: 'key' | 'stock' | 'max' | 'state'; order?: SortOrder } = {},
+    sort: { sort?: StockSort; order?: SortOrder } = {},
   ): Promise<{ items: StockListItem[]; total: number }> {
     const inner = orderBy(STOCK_COLUMNS, sort, 'key', 's.stock_key');
     const outer = inner.replace(/\bs\./g, 'p.');

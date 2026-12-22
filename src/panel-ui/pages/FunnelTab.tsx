@@ -5,7 +5,7 @@ import { api } from '../api';
 import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { Luau } from '../luau';
 import { useAsync } from '../useAsync';
-import { Alert, CollapsibleCard, CopyButton, EmptyState, ErrorState, LoadingState, TimeCell, num } from '../ui';
+import { Alert, CollapsibleCard, CopyButton, EmptyState, ErrorState, LoadingState, TimeCell, num, TableWrap } from '../ui';
 import type { GameContext } from './GameDetail';
 
 export function FunnelTab() {
@@ -43,7 +43,7 @@ export function FunnelTab() {
             msg="Funnels are not created here — the first time the game logs a step, the funnel and its step names appear on this list."
           />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -94,7 +94,7 @@ export function FunnelTab() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 

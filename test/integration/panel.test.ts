@@ -150,12 +150,12 @@ describe.skipIf(!DB_URL)('admin panel', () => {
     expect(await stockKeys('sort=stock&order=asc')).toEqual(['sort-mid', 'sort-zeta', 'sort-alpha']);
 
     const lists: [string, string[]][] = [
-      ['/games/g1/stock', ['key', 'stock', 'max', 'state']],
+      ['/games/g1/stock', ['key', 'stock', 'max', 'state', 'linked']],
       ['/games/g1/serial', ['key', 'next', 'issued', 'remaining', 'start', 'max', 'stock', 'state']],
-      ['/games/g1/keys', ['label', 'keyId', 'created', 'lastUsed', 'state']],
+      ['/games/g1/keys', ['label', 'keyId', 'scopes', 'created', 'lastUsed', 'state']],
       ['/games', ['game', 'project', 'status', 'stockKeys', 'serials', 'activeKeys', 'keyLimit', 'created']],
       ['/admin/projects/g1/members', ['person', 'role', 'status', 'joined']],
-      ['/admin/projects/g1/audit', ['when', 'action', 'who', 'project', 'target']],
+      ['/admin/projects/g1/audit', ['when', 'action', 'who', 'project', 'target', 'details']],
       ['/games/g1/groups', ['group', 'kind', 'members', 'leader', 'created']],
     ];
     for (const [path, cols] of lists) {

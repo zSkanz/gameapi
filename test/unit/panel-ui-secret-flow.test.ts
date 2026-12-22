@@ -15,7 +15,9 @@ describe('the newly-minted secret survives long enough to be copied', () => {
   // takes the key with it — the modal never renders.
   it('GameDetail does not unmount its tabs while refreshing', () => {
     const src = ui(join('pages', 'GameDetail.tsx'));
-    expect(src).toMatch(/if \(game\.loading && !game\.data\)/);
+    // Only the first load, or a jump to another game, may replace the page.
+    expect(src).toMatch(/const g = game\.data;/);
+    expect(src).toMatch(/if \(game\.loading && \(!g \|\| g\.gameId !== gameId\)\) return/);
     expect(src, 'a bare `if (game.loading) return` destroys the active tab state on every reload').not.toMatch(
       /if \(game\.loading\)\s*return/,
     );

@@ -75,7 +75,7 @@ export const UpdateRoleBody = z
 
 export const CreateApiKeyBody = z.object({ name: Name, permissions: PermissionList.min(1) }).strict();
 
-export const AUDIT_SORTS = ['when', 'action', 'who', 'project', 'target'] as const;
+export const AUDIT_SORTS = ['when', 'action', 'who', 'project', 'target', 'details'] as const;
 export const MEMBER_SORTS = ['person', 'role', 'status', 'joined'] as const;
 export const MemberListQuery = z.object({
   ...sortFields(MEMBER_SORTS),

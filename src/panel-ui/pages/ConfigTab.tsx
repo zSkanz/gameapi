@@ -28,6 +28,7 @@ import {
   Spinner,
   TimeCell,
   useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -75,7 +76,7 @@ export function ConfigTab() {
   const [discarding, setDiscarding] = useState(false);
   const [discardBusy, setDiscardBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [sort, onSort] = useSort<'key' | 'type' | 'description' | 'updated'>('key', 'asc');
+  const [sort, onSort] = useSort<'key' | 'type' | 'value' | 'description' | 'updated'>('key', 'asc');
 
   if (state.loading && !state.data) return <LoadingState label="Loading configs…" />;
   if (state.error && !state.data) return <ErrorState error={state.error} retry={state.reload} />;
@@ -88,6 +89,10 @@ export function ConfigTab() {
   const keys = sortRows([...new Set([...Object.keys(working), ...Object.keys(changes)])], sort, {
     key: (k) => k,
     type: (k) => (working[k] ?? s.published[k])?.type,
+    value: (k) => {
+      const e = working[k] ?? s.published[k];
+      return e ? (typeof e.value === 'number' ? e.value : preview(e.type, e.value)) : null;
+    },
     description: (k) => (working[k] ?? s.published[k])?.description,
     updated: (k) => at((working[k] ?? s.published[k])?.updatedAt),
   });
@@ -186,13 +191,13 @@ export function ConfigTab() {
             }
           />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
                   <SortTh label="Key" k="key" text state={sort} onSort={onSort} />
                   <SortTh label="Type" k="type" text state={sort} onSort={onSort} />
-                  <th>Value</th>
+                  <SortTh label="Value" k="value" text state={sort} onSort={onSort} />
                   <SortTh label="Description" k="description" text state={sort} onSort={onSort} />
                   <SortTh label="Updated" k="updated" state={sort} onSort={onSort} />
                   <th className="actions">Actions</th>
@@ -254,7 +259,7 @@ export function ConfigTab() {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 
@@ -508,18 +513,24 @@ function EntryDialog({
 }
 
 function ChangeList({ changes }: { changes: Record<string, ConfigChange> }) {
+  const [sort, onSort] = useSort<'key' | 'before' | 'after'>('key', 'asc');
+  const rows = sortRows(Object.entries(changes), sort, {
+    key: ([key]) => key,
+    before: ([, c]) => (c.before ? preview(c.before.type, c.before.value) : null),
+    after: ([, c]) => (c.after ? preview(c.after.type, c.after.value) : null),
+  });
   return (
-    <div className="table-wrap">
+    <TableWrap>
       <table className="table">
         <thead>
           <tr>
-            <th>Key</th>
-            <th>Before</th>
-            <th>After</th>
+            <SortTh label="Key" k="key" text state={sort} onSort={onSort} />
+            <SortTh label="Before" k="before" text state={sort} onSort={onSort} />
+            <SortTh label="After" k="after" text state={sort} onSort={onSort} />
           </tr>
         </thead>
         <tbody>
-          {Object.entries(changes).map(([key, c]) => (
+          {rows.map(([key, c]) => (
             <tr key={key}>
               <td>
                 <span className="cell-key">{key}</span>
@@ -531,7 +542,7 @@ function ChangeList({ changes }: { changes: Record<string, ConfigChange> }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   );
 }
 

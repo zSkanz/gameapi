@@ -8,6 +8,7 @@ import { JsonEditor } from '../json';
 import { tokenizeJs } from '../js';
 import {
   Alert, CollapsibleCard, ConfirmModal, CopyButton, EmptyState, ErrorState, FormDialog, IconBtn, LoadingState, TimeCell, num, relTime, useSubmit, useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -474,7 +475,7 @@ function RecentRuns({ gameId, scriptId }: { gameId: string; scriptId: string }) 
       ) : !runs.data || runs.data.length === 0 ? (
         <p className="hint">No runs yet.</p>
       ) : (
-        <div className="table-wrap">
+        <TableWrap>
           <table className="table">
             <thead>
               <tr>
@@ -507,7 +508,7 @@ function RecentRuns({ gameId, scriptId }: { gameId: string; scriptId: string }) 
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </CollapsibleCard>
   );
@@ -517,8 +518,8 @@ function Storage({ gameId, canWrite }: { gameId: string; canWrite: boolean }) {
   const toast = useToast();
   const [prefix, setPrefix] = useState('');
   const kv = useAsync((signal) => scriptsApi.kv(gameId, prefix, signal), [gameId, prefix]);
-  const [kSort, onKSort] = useSort<'key' | 'expires' | 'updated'>('key', 'asc');
-  const sortedKv = useSortedRows(kv.data, kSort, { key: (e) => e.key, expires: (e) => at(e.expiresAt), updated: (e) => at(e.updatedAt) });
+  const [kSort, onKSort] = useSort<'key' | 'value' | 'expires' | 'updated'>('key', 'asc');
+  const sortedKv = useSortedRows(kv.data, kSort, { key: (e) => e.key, value: (e) => JSON.stringify(e.value), expires: (e) => at(e.expiresAt), updated: (e) => at(e.updatedAt) });
   const del = async (key: string) => {
     try {
       await scriptsApi.kvDelete(gameId, key);
@@ -539,12 +540,12 @@ function Storage({ gameId, canWrite }: { gameId: string; canWrite: boolean }) {
         ) : !kv.data || kv.data.length === 0 ? (
           <p className="hint">Nothing stored{prefix ? ' under that prefix' : ''}.</p>
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
                   <SortTh label="Key" k="key" text state={kSort} onSort={onKSort} />
-                  <th>Value</th>
+                  <SortTh label="Value" k="value" text state={kSort} onSort={onKSort} />
                   <SortTh label="Expires" k="expires" text state={kSort} onSort={onKSort} />
                   <SortTh label="Updated" k="updated" state={kSort} onSort={onKSort} />
                   {canWrite ? <th /> : null}
@@ -566,7 +567,7 @@ function Storage({ gameId, canWrite }: { gameId: string; canWrite: boolean }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
     </CollapsibleCard>

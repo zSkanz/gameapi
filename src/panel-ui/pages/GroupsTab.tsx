@@ -19,6 +19,7 @@ import {
   num,
   useSubmit,
   useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -35,7 +36,9 @@ export function GroupsTab() {
   const [open, setOpen] = useState<string | null>(null);
   const [by, setBy] = useState('');
   const [sort, onSort] = useSort<'group' | 'kind' | 'members' | 'leader' | 'created'>('created', 'desc', () => setOffset(0));
-  const [boardSort, onBoardSort] = useSort<'value'>('value', 'desc', () => setOffset(0));
+  const [boardSort, onBoardSort] = useSort<'value' | 'group' | 'kind' | 'members' | 'leader'>('value', 'desc', () => setOffset(0));
+  // The metric column flips who is #1; the other columns only relist the same ranking.
+  const boardQuery = boardSort.sort === 'value' ? { order: boardSort.order } : { sort: boardSort.sort, sortOrder: boardSort.order };
   const q = useDebounced(search.trim(), 250);
   const k = useDebounced(kind.trim(), 250);
   const b = useDebounced(by.trim(), 400);
@@ -43,9 +46,9 @@ export function GroupsTab() {
   const groups = useAsync<Paged<Group> | GroupLeaderboard>(
     (signal) =>
       b
-        ? api.groupLeaderboard(gameId, { by: b, ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), order: boardSort.order, limit: LIMIT, offset }, signal)
+        ? api.groupLeaderboard(gameId, { by: b, ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), ...boardQuery, limit: LIMIT, offset }, signal)
         : api.listGroups(gameId, { ...(q ? { search: q } : {}), ...(k ? { kind: k } : {}), ...sort, limit: LIMIT, offset }, signal),
-    [gameId, q, k, b, offset, sort.sort, sort.order, boardSort.order],
+    [gameId, q, k, b, offset, sort.sort, sort.order, boardSort.sort, boardSort.order],
   );
   const isBoard = (d: Paged<Group> | GroupLeaderboard): d is GroupLeaderboard => 'by' in d;
   const board = b && groups.data && isBoard(groups.data) ? groups.data : null;
@@ -80,8 +83,8 @@ export function GroupsTab() {
         ) : null}
       </div>
 
-      <div className="card">
-        {groups.loading ? (
+      <div className={groups.loading && groups.data ? 'card is-busy' : 'card'}>
+        {groups.loading && (!groups.data || isBoard(groups.data) !== !!b) ? (
           <LoadingState label="Loading groups…" />
         ) : groups.error ? (
           b ? <EmptyState title="Can't rank by that" msg={`${errorMessage(groups.error)} Examples: members, balance:coins, item:sword, data.power, data.stats.power.`} /> : <ErrorState error={groups.error} retry={groups.reload} />
@@ -90,16 +93,16 @@ export function GroupsTab() {
             <EmptyState title="Nobody on this board yet" msg={`No group${k ? ` of kind ${k}` : ''} has a number for ${board.by}.`} />
           ) : (
             <>
-              <div className="table-wrap">
+              <TableWrap>
                 <table className="table">
                   <thead>
                     <tr>
-                      <SortTh label="Rank" k="value" num state={{ sort: 'value', order: boardSort.order === 'desc' ? 'asc' : 'desc' }} onSort={() => onBoardSort('value', 'desc')} style={{ width: 80 }} />
-                      <th>Group</th>
-                      <th>Kind</th>
+                      <SortTh label="Rank" k="value" num state={{ sort: boardSort.sort, order: boardSort.order === 'desc' ? 'asc' : 'desc' }} onSort={() => onBoardSort('value', 'desc')} style={{ width: 80 }} />
+                      <SortTh label="Group" k="group" text state={boardSort} onSort={onBoardSort} />
+                      <SortTh label="Kind" k="kind" text state={boardSort} onSort={onBoardSort} />
                       <SortTh label={board.by} k="value" num state={boardSort} onSort={onBoardSort} />
-                      <th className="num">Members</th>
-                      <th>Leader</th>
+                      <SortTh label="Members" k="members" num state={boardSort} onSort={onBoardSort} />
+                      <SortTh label="Leader" k="leader" text state={boardSort} onSort={onBoardSort} />
                     </tr>
                   </thead>
                   <tbody>
@@ -118,7 +121,7 @@ export function GroupsTab() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
               <Pager total={board.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
             </>
           )
@@ -129,7 +132,7 @@ export function GroupsTab() {
           />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -162,7 +165,7 @@ export function GroupsTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={list.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}
@@ -335,7 +338,7 @@ function GroupDialog({
                 <ErrorState error={members.error} retry={members.reload} />
               ) : (
                 <div className="card">
-                  <div className="table-wrap" style={{ maxHeight: 320 }}>
+                  <TableWrap style={{ maxHeight: 320 }}>
                     <table className="table">
                       <thead>
                         <tr>
@@ -387,7 +390,7 @@ function GroupDialog({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TableWrap>
                   {members.data ? <Pager total={members.data.total} limit={50} offset={mOffset} onOffset={setMOffset} /> : null}
                 </div>
               )
@@ -402,7 +405,7 @@ function GroupDialog({
                 <EmptyState title="Inventory is empty" />
               ) : (
                 <div className="card">
-                  <div className="table-wrap" style={{ maxHeight: 320 }}>
+                  <TableWrap style={{ maxHeight: 320 }}>
                     <table className="table">
                       <thead>
                         <tr>
@@ -419,7 +422,7 @@ function GroupDialog({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TableWrap>
                 </div>
               )
             ) : null}

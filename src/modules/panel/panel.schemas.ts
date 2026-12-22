@@ -78,7 +78,7 @@ export const UpdateKeyBody = z
   .strict()
   .refine((b) => b.label !== undefined || b.scopes !== undefined, { message: 'Nothing to update.' });
 
-export const KEY_SORTS = ['label', 'keyId', 'created', 'lastUsed', 'state'] as const;
+export const KEY_SORTS = ['label', 'keyId', 'scopes', 'created', 'lastUsed', 'state'] as const;
 export const KeyListQuery = ListQuery.extend({
   ...sortFields(KEY_SORTS),
   includeRevoked: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
@@ -87,7 +87,7 @@ export const KeyListQuery = ListQuery.extend({
 // ---- stock ----
 export const StockParams = GameParams.extend({ stockKey: z.string().regex(STOCK_KEY_REGEX) });
 
-export const STOCK_SORTS = ['key', 'stock', 'max', 'state'] as const;
+export const STOCK_SORTS = ['key', 'stock', 'max', 'state', 'linked'] as const;
 export const PanelStockListQuery = ListQuery.extend({
   ...sortFields(STOCK_SORTS),
   q: z.string().max(128).optional(),

@@ -1,7 +1,17 @@
 import type { Pool } from 'pg';
 import type { Redis } from 'ioredis';
 import { GroupErrors } from './groups.errors';
-import type { LeaderboardMetric } from './groups.schemas';
+import type { BOARD_SORTS, LeaderboardMetric } from './groups.schemas';
+
+type BoardSort = (typeof BOARD_SORTS)[number];
+
+const BOARD_COLUMNS: Record<BoardSort, string> = {
+  rank: 'pos',
+  group: 'lower(name)',
+  kind: 'kind',
+  members: 'member_count',
+  leader: 'leader_id',
+};
 
 export interface LeaderboardEntry {
   rank: number; // 1 = best; ties share a rank (1, 2, 2, 4)
@@ -136,10 +146,12 @@ export class GroupLeaderboards {
 
   async board(
     gameId: string,
-    q: { by: LeaderboardMetric; kind?: string; order: 'desc' | 'asc'; search?: string; limit: number; offset: number },
+    q: { by: LeaderboardMetric; kind?: string; order: 'desc' | 'asc'; sort?: BoardSort; sortOrder?: 'asc' | 'desc'; search?: string; limit: number; offset: number },
   ): Promise<Leaderboard> {
     const by = metricName(q.by);
-    const key = `glb:${gameId}:${q.kind ?? '*'}:${by}:${q.order}:${q.search ?? ''}:${q.limit}:${q.offset}`;
+    const sort = q.sort ?? 'rank';
+    const sortOrder = q.sortOrder ?? 'asc';
+    const key = `glb:${gameId}:${q.kind ?? '*'}:${by}:${q.order}:${sort}:${sortOrder}:${q.search ?? ''}:${q.limit}:${q.offset}`;
     return this.cached(key, async () => {
       const { sql, params } = rankedSql(q.by, gameId, q.kind, q.order);
       let filter = '';
@@ -153,7 +165,7 @@ export class GroupLeaderboards {
       const r = await this.pg.query(
         `${sql}
          SELECT ranked.*, COUNT(*) OVER () AS matched FROM ranked ${filter}
-          ORDER BY pos LIMIT $${lp} OFFSET $${op}`,
+          ORDER BY ${BOARD_COLUMNS[sort]} ${sortOrder === 'desc' ? 'DESC' : 'ASC'}, pos LIMIT $${lp} OFFSET $${op}`,
         params,
       );
       let total = r.rows[0] ? Number(q.search ? r.rows[0].matched : r.rows[0].total) : 0;

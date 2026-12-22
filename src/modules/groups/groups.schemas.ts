@@ -133,10 +133,15 @@ export const Metric = z
     return z.NEVER;
   });
 
+export const BOARD_SORTS = ['rank', 'group', 'kind', 'members', 'leader'] as const;
+
 export const LeaderboardQuery = z.object({
   by: Metric,
   kind: Kind.optional(),
   order: z.enum(['desc', 'asc']).default('desc'),
+  /** How the rows are listed. Ranks always come from `by` and `order`, whatever the listing. */
+  sort: z.enum(BOARD_SORTS).default('rank'),
+  sortOrder: z.enum(['asc', 'desc']).default('asc'),
   /** Filters the page by name prefix; ranks stay the overall ranks. */
   search: z.string().trim().min(1).max(64).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

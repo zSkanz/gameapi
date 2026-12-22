@@ -1,22 +1,25 @@
-import { Link, Navigate, NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
-import { api, type GameCapabilities } from '../api';
+import { api, type Game, type GameCapabilities } from '../api';
+import { gameSections, type GameSectionGroup } from '../gameSections';
 import { useAsync } from '../useAsync';
-import { EmptyState, ErrorState, LoadingState, TimeCell, num } from '../ui';
+import { CopyButton, EmptyState, ErrorState, LoadingState, TimeCell, num, useTitle } from '../ui';
 
 export function GameDetail() {
   const { gameId = '' } = useParams();
 
   const game = useAsync((signal) => api.getGame(gameId, signal), [gameId]);
+  const g = game.data;
 
-  // `&& !game.data` is load-bearing, not a nicety. Every tab calls reloadGame() after a
+  // Checking the data we hold is load-bearing, not a nicety. Every tab calls reloadGame() after a
   // mutation, which flips loading back to true — and swapping the whole page for a spinner
-  // unmounts the <Outlet/>, taking the active tab's state with it. KeysTab holds the one and
-  // only copy of a newly minted API key in that state, so a bare `if (game.loading)` destroyed
-  // the secret before its modal could ever render. Keep showing the data we already have.
-  if (game.loading && !game.data) return <div className="page"><LoadingState /></div>;
+  // unmounts the <Outlet/>, taking the active tab's state with it. KeysTab holds the one and only
+  // copy of a newly minted API key in that state, so a bare `if (game.loading)` destroyed the
+  // secret before its modal could ever render. Keep showing the data we already have — unless it
+  // is another game's, which happens when you jump straight from one game to another.
+  if (game.loading && (!g || g.gameId !== gameId)) return <div className="page"><LoadingState /></div>;
   if (game.error) return <div className="page"><ErrorState error={game.error} retry={game.reload} /></div>;
-  if (!game.data) {
+  if (!g) {
     return (
       <div className="page">
         <EmptyState
@@ -32,87 +35,96 @@ export function GameDetail() {
     );
   }
 
-  const g = game.data;
+  // Keyed by game, so no section ever carries a search, a page or an open dialog into another one.
+  return <GamePage key={g.gameId} game={g} reloadGame={game.reload} />;
+}
+
+function GamePage({ game: g, reloadGame }: { game: Game; reloadGame: () => void }) {
+  const groups = gameSections(g);
+  const slug = useLocation().pathname.split('/')[3] ?? '';
+  const current = groups.flatMap((group) => group.items).find((s) => s.to === slug);
+  useTitle(current ? `${current.label} · ${g.name}` : g.name);
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <div className="eyebrow">
-            <Link to="/games">Games</Link>
-            <ChevronRight size={12} />
-            <Link to={`/projects/${encodeURIComponent(g.projectId)}`}>{g.projectName}</Link>
-          </div>
+      <header>
+        <div className="eyebrow">
+          <Link to="/games">Games</Link>
+          <ChevronRight size={12} aria-hidden />
+          <Link to={`/projects/${encodeURIComponent(g.projectId)}`}>{g.projectName}</Link>
+        </div>
+        <div className="row row-wrap">
           <h1 className="page-title">{g.name}</h1>
-          <div className="row" style={{ marginTop: 4 }}>
-            <span className="mono" style={{ color: 'var(--fg-subtle)' }}>
-              {g.gameId}
-            </span>
-            <span className={`badge badge-${g.status === 'active' ? 'ok' : 'muted'}`}>{g.status}</span>
-            <span className="badge badge-muted" title="Project">{g.projectName}</span>
-          </div>
+          <span className={`badge badge-${g.status === 'active' ? 'ok' : 'muted'}`}>{g.status}</span>
+        </div>
+        <div className="meta-line">
+          <span className="meta-id">
+            <span className="mono">{g.gameId}</span>
+            <CopyButton value={g.gameId} label="Copy game id" iconOnly />
+          </span>
+          <span>
+            {num(g.activeKeys)} of {num(g.maxKeys)} API keys
+          </span>
+          <span>
+            Created <TimeCell iso={g.createdAt} />
+          </span>
+        </div>
+      </header>
+
+      <div className="game-layout">
+        <SectionNav groups={groups} />
+        <SectionPicker groups={groups} current={current?.to ?? ''} />
+        <div className="game-main">
+          {/* Tabs reload the header when they mutate counts (create/delete). */}
+          <Outlet context={{ gameId: g.gameId, reloadGame, can: g.can } satisfies GameContext} />
         </div>
       </div>
-
-      <div className="stats">
-        <div className="stat">
-          <div className="stat-label">Stock keys</div>
-          <div className="stat-value">{num(g.stockKeys)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Serials</div>
-          <div className="stat-value">{num(g.serialKeys)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Active keys</div>
-          <div className="stat-value">
-            {num(g.activeKeys)}
-            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-subtle)', fontWeight: 500 }}>
-              {' '}
-              / {num(g.maxKeys)}
-            </span>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Created</div>
-          <div className="stat-value" style={{ fontSize: 'var(--text-lg)' }}>
-            <TimeCell iso={g.createdAt} />
-          </div>
-        </div>
-      </div>
-
-      <nav className="tabs">
-        {/* Tabs follow the person's role in the game's project; the server enforces the same. */}
-        {g.can.stock ? <Tab to="stock" label="Stock" count={g.stockKeys} /> : null}
-        {g.can.serial ? <Tab to="serial" label="Serials" count={g.serialKeys} /> : null}
-        {g.can.keys ? <Tab to="keys" label="API keys" count={g.activeKeys} /> : null}
-        <Tab to="status" label="Status" />
-        {g.can.groups ? <Tab to="groups" label="Groups" /> : null}
-        {g.can.rap ? <Tab to="rap" label="RAP" /> : null}
-        {g.can.images ? <Tab to="images" label="Images" /> : null}
-        {g.can.scripts ? <Tab to="scripts" label="Scripts" /> : null}
-        {g.can.manage ? <Tab to="discord" label="Discord bot" /> : null}
-        {g.can.funnel ? <Tab to="funnels" label="Funnels" count={g.funnels} /> : null}
-        <Tab to="webhook" label="Discord log" />
-        {g.can.relay ? <Tab to="relay" label="Webhook relay" /> : null}
-        {g.can.config ? <Tab to="config" label="Config" count={g.configs} /> : null}
-        <Tab to="roblox" label="Roblox" />
-        <Tab to="client" label="Client" />
-        {g.can.purge ? <Tab to="reset" label="Reset data" /> : null}
-      </nav>
-
-      {/* Tabs reload the header when they mutate counts (create/delete). */}
-      <Outlet context={{ gameId, reloadGame: game.reload, can: g.can } satisfies GameContext} />
     </div>
   );
 }
 
-function Tab({ to, label, count }: { to: string; label: string; count?: number }) {
+/** Wide screens: every section in view at once, beside the content. */
+function SectionNav({ groups }: { groups: GameSectionGroup[] }) {
   return (
-    <NavLink to={to} className={({ isActive }) => `tab${isActive ? ' active' : ''}`}>
-      {label}
-      {count === undefined ? null : <span className="tab-count">{count.toLocaleString()}</span>}
-    </NavLink>
+    <nav className="section-nav" aria-label="Game sections">
+      {groups.map((group) => (
+        <div key={group.label} className="section-group">
+          <div className="section-label">{group.label}</div>
+          {group.items.map((s) => (
+            <NavLink key={s.to} to={s.to} className={({ isActive }) => `section-link${isActive ? ' active' : ''}${s.danger ? ' danger' : ''}`}>
+              {s.icon}
+              <span>{s.label}</span>
+              {s.count === undefined ? null : <span className="section-count">{num(s.count)}</span>}
+            </NavLink>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+/** Narrow screens: the same list in the device's own picker, which no phone can crop. */
+function SectionPicker({ groups, current }: { groups: GameSectionGroup[]; current: string }) {
+  const navigate = useNavigate();
+  return (
+    <div className="section-picker">
+      <label className="label" htmlFor="game-section">
+        Section
+      </label>
+      <select id="game-section" className="select" value={current} onChange={(e) => navigate(e.target.value)}>
+        {current ? null : <option value="" />}
+        {groups.map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.items.map((s) => (
+              <option key={s.to} value={s.to}>
+                {s.label}
+                {s.count === undefined ? '' : ` (${num(s.count)})`}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </div>
   );
 }
 

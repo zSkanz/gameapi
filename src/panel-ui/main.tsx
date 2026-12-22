@@ -1,3 +1,4 @@
+import './theme';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
@@ -48,7 +49,7 @@ import './app.css';
 function Booting() {
   return (
     <div className="login-shell">
-      <LoadingState label="Starting…" />
+      <LoadingState label="Starting…" spinner />
     </div>
   );
 }

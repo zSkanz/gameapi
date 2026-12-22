@@ -5,7 +5,7 @@ import { api, newIdempotencyKey, type RapDay, type RapItem, type RapSort } from 
 import { IntervalPicker } from '../chart';
 import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAsync } from '../useAsync';
-import { EmptyState, ErrorState, FormDialog, LoadingState, Modal, Pager, TimeCell, num, relTime, useSubmit, useToast } from '../ui';
+import { EmptyState, ErrorState, FormDialog, LoadingState, Modal, Pager, TimeCell, num, relTime, useSubmit, useToast, TableWrap } from '../ui';
 import type { GameContext } from './GameDetail';
 
 const LIMIT = 50;
@@ -32,8 +32,8 @@ export function RapTab() {
         ) : null}
       </div>
 
-      <div className="card">
-        {items.loading ? (
+      <div className={items.loading && items.data ? 'card is-busy' : 'card'}>
+        {items.loading && !items.data ? (
           <LoadingState label="Loading prices…" />
         ) : items.error ? (
           <ErrorState error={items.error} retry={items.reload} />
@@ -41,7 +41,7 @@ export function RapTab() {
           <EmptyState title="No prices yet" msg="An item gets a RAP from its first recorded sale. Your game records sales through the API." />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -71,7 +71,7 @@ export function RapTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={items.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}
@@ -201,7 +201,7 @@ function RapItemDialog({
           ) : !sales.data || sales.data.length === 0 ? (
             <EmptyState title="No sales recorded" />
           ) : (
-            <div className="table-wrap" style={{ maxHeight: 240 }}>
+            <TableWrap style={{ maxHeight: 240 }}>
               <table className="table">
                 <thead>
                   <tr>
@@ -226,7 +226,7 @@ function RapItemDialog({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           )}
         </div>
       </div>
@@ -250,7 +250,7 @@ function RapItemDialog({
 function RapChart({ days, hourly }: { days: RapDay[]; hourly: boolean }) {
   const when = (d: RapDay) =>
     hourly
-      ? new Date(d.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      ? new Date(d.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
       : d.day;
   const W = 640;
   const H = 180;

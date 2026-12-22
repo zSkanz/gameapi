@@ -4,7 +4,7 @@ import { BadgeCheck, ExternalLink, Search } from 'lucide-react';
 import { api, isApiError, type RobloxGroup, type RobloxUserLookup } from '../api';
 import { SortTh, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
-import { Alert, EmptyState, ErrorState, LoadingState, TimeCell, num } from '../ui';
+import { Alert, EmptyState, ErrorState, LoadingState, TimeCell, num, TableWrap, PageHeader } from '../ui';
 import { ExperienceView, StaleNote, Stat } from './RobloxOverview';
 
 type Kind = 'user' | 'group' | 'experience';
@@ -53,12 +53,7 @@ export function RobloxLookup() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Roblox lookup</h1>
-          <div className="page-sub">Any user, group or experience on Roblox — live stats, cached for a few minutes.</div>
-        </div>
-      </div>
+      <PageHeader title="Roblox lookup" sub="Any user, group or experience on Roblox — live stats, cached for a few minutes." />
 
       <div className="card">
         <form className="card-body stack" onSubmit={submit}>
@@ -181,7 +176,7 @@ function UserResult({ q, go }: { q: string; go: Go }) {
           {groups.length === 0 ? (
             <div className="card-body hint">Not in any group.</div>
           ) : (
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -210,7 +205,7 @@ function UserResult({ q, go }: { q: string; go: Go }) {
                     ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           )}
         </div>
       ) : null}
@@ -296,7 +291,7 @@ function GroupResult({ q, go }: { q: string; go: Go }) {
           <div className="card-head">
             <span className="card-title">Roles ({g.roles.length})</span>
           </div>
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -317,7 +312,7 @@ function GroupResult({ q, go }: { q: string; go: Go }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </div>
       )}
     </div>

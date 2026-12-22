@@ -7,12 +7,13 @@ const MEMBER_COLUMNS: SortColumns<'person' | 'role' | 'status' | 'joined'> = {
   status: ['u.status', 'asc'],
   joined: ['m.created_at', 'desc'],
 };
-const AUDIT_COLUMNS: SortColumns<'when' | 'action' | 'who' | 'project' | 'target'> = {
+const AUDIT_COLUMNS: SortColumns<'when' | 'action' | 'who' | 'project' | 'target' | 'details'> = {
   when: ['id', 'desc'],
   action: ['action', 'asc'],
   who: ['lower(COALESCE(actor_label, actor_id))', 'asc'],
   project: ['project_id', 'asc'],
   target: ["lower(COALESCE(target_type, '') || ':' || COALESCE(target_id, ''))", 'asc'],
+  details: ["NULLIF(details::text, '{}')", 'asc'],
 };
 import { ok } from '../http/envelope';
 import { ListQuery, parseBody, parseInput } from '../http/validation';

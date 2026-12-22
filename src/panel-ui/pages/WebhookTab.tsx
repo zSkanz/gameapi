@@ -4,7 +4,7 @@ import { Bell, BellOff, Link2, Send, Split, Trash2, Volume2, VolumeX } from 'luc
 import { api, errorMessage, type WebhookChannelInfo, type WebhookRoute } from '../api';
 import { SortTh, at, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
-import { Alert, CollapsibleCard, ConfirmModal, DeliveryBadge, ErrorState, FormDialog, IconBtn, LoadingState, Spinner, TimeCell, useSubmit, useToast } from '../ui';
+import { Alert, CollapsibleCard, ConfirmModal, DeliveryBadge, ErrorState, FormDialog, IconBtn, LoadingState, Spinner, TimeCell, useSubmit, useToast, TableWrap } from '../ui';
 import type { GameContext } from './GameDetail';
 
 /**
@@ -266,7 +266,7 @@ function ChannelRouting({
         {hasMain ? '' : ' (none is set yet, so those are not sent)'}.
       </div>
       <div className="card">
-        <div className="table-wrap">
+        <TableWrap>
           <table className="table">
             <thead>
               <tr>
@@ -337,7 +337,7 @@ function ChannelRouting({
               })}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       </div>
       {editing ? (
         <RouteDialog

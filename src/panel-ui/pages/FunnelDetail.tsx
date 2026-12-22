@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { ChevronLeft, Flame, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { api, errorMessage, isApiError, type FunnelRange, type FunnelStep, type ChartInterval } from '../api';
+import { SortTh } from '../sort';
 import { useAsync } from '../useAsync';
 import { IntervalPicker, LineChart, MeterCell, type ChartPoint } from '../chart';
-import { Alert, ConfirmModal, EmptyState, ErrorState, LoadingState, Spinner, num, relTime, useToast } from '../ui';
+import { Alert, ConfirmModal, EmptyState, ErrorState, LoadingState, Spinner, num, relTime, useToast, TableWrap, absTime } from '../ui';
 import type { GameContext } from './GameDetail';
 
 const RANGES: { id: FunnelRange; label: string }[] = [
@@ -84,7 +85,7 @@ export function FunnelDetail() {
 
   const points: ChartPoint[] = d.buckets.map((b) => ({
     label: bucketLabel(b.at, range, interval),
-    title: new Date(b.at).toLocaleString(),
+    title: absTime(b.at),
     value: b.entrants === 0 ? 0 : b.completed / b.entrants,
     entrants: b.entrants,
     completed: b.completed,
@@ -284,21 +285,21 @@ function StepTable({ steps }: { steps: FunnelStep[] }) {
   );
 
   return (
-    <div className="table-wrap">
+    <TableWrap>
       <table className="table">
         <thead>
           <tr>
             {COLUMNS.map((col) => {
-              const active = sort.key === col.key;
               return (
-                <th key={col.key} className={col.num ? 'num' : undefined} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" className={`th-sort${active ? ' active' : ''}`} onClick={() => toggle(col)}>
-                    {col.label}
-                    <span className="th-arrow" aria-hidden="true">
-                      {active ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}
-                    </span>
-                  </button>
-                </th>
+                <SortTh
+                  key={col.key}
+                  label={col.label}
+                  k={col.key}
+                  num={col.num}
+                  text={!col.startDesc}
+                  state={{ sort: sort.key, order: sort.dir }}
+                  onSort={() => toggle(col)}
+                />
               );
             })}
           </tr>
@@ -309,7 +310,7 @@ function StepTable({ steps }: { steps: FunnelStep[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   );
 }
 
@@ -353,7 +354,7 @@ function StepRow({ step, isWorst }: { step: FunnelStep; isWorst: boolean }) {
           </>
         )}
       </td>
-      <td className="num" title={`${step.samples.toLocaleString()} samples`}>
+      <td className="num" title={`${step.samples.toLocaleString('en-US')} samples`}>
         {step.avgMs === null ? '—' : duration(step.avgMs)}
       </td>
     </tr>
@@ -421,8 +422,8 @@ function PurgeFunnelDialog({
       // No Idempotency-Key: a hard delete replayed is a no-op by construction.
       const res = await api.purgeFunnel(gameId, funnelName, funnelName);
       toast.success(
-        `Purged ${funnelName}. ${res.eventsDeleted.toLocaleString()} events and ` +
-          `${res.runsDeleted.toLocaleString()} runs deleted.`,
+        `Purged ${funnelName}. ${res.eventsDeleted.toLocaleString('en-US')} events and ` +
+          `${res.runsDeleted.toLocaleString('en-US')} runs deleted.`,
       );
       onDone();
     } catch (err) {
@@ -467,11 +468,11 @@ function duration(ms: number): string {
 function bucketLabel(iso: string, range: FunnelRange, interval: ChartInterval): string {
   const at = new Date(iso);
   if (!Number.isFinite(at.getTime())) return '—';
-  if (interval === 'day') return at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (interval === 'day') return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   if (interval === 'hour' && range !== '1h' && range !== '1d') {
-    return `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+    return `${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${at.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
   }
   return range === '1h' || range === '1d' || interval === 'hour'
-    ? at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    : at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    ? at.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+    : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }

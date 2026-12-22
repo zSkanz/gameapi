@@ -5,7 +5,7 @@ import { api, type FeatureState, type GameFeature } from '../api';
 import { Luau } from '../luau';
 import { SortTh, at, useSort, useSortedRows } from '../sort';
 import { useAsync } from '../useAsync';
-import { Alert, CollapsibleCard, CopyButton, ErrorState, FormDialog, IconBtn, LoadingState, Spinner, TimeCell, useSubmit, useToast } from '../ui';
+import { Alert, CollapsibleCard, CopyButton, ErrorState, FormDialog, IconBtn, LoadingState, Spinner, TimeCell, useSubmit, useToast, TableWrap } from '../ui';
 import type { GameContext } from './GameDetail';
 
 const FEATURE: Record<GameFeature, { label: string; about: string }> = {
@@ -111,7 +111,7 @@ end`;
         ) : !status.data ? (
           <LoadingState label="Checking…" />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -155,7 +155,7 @@ end`;
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 

@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { orderBy, type SortColumns } from '../../core/http/sorting';
 
-const KEY_COLUMNS: SortColumns<'label' | 'keyId' | 'created' | 'lastUsed' | 'state'> = {
+const KEY_COLUMNS: SortColumns<'label' | 'keyId' | 'scopes' | 'created' | 'lastUsed' | 'state'> = {
   label: ['lower(k.name)', 'asc'],
   keyId: ['k.key_id', 'asc'],
+  scopes: ['cardinality(k.permissions)', 'desc'],
   created: ['k.created_at', 'desc'],
   lastUsed: ['k.last_used_at', 'desc'],
   state: ['(k.revoked_at IS NOT NULL)', 'asc'],

@@ -18,6 +18,7 @@ import {
   Spinner,
   num,
   useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -33,7 +34,7 @@ export function StockTab() {
   const [q, setQ] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [offset, setOffset] = useState(0);
-  const [sort, onSort] = useSort<'key' | 'stock' | 'max' | 'state'>('key', 'asc', () => setOffset(0));
+  const [sort, onSort] = useSort<'key' | 'stock' | 'max' | 'state' | 'linked'>('key', 'asc', () => setOffset(0));
   const [creating, setCreating] = useState(false);
   const [action, setAction] = useState<{ kind: RowAction; row: StockRow } | null>(null);
   const search = useDebounced(q, 250);
@@ -81,8 +82,8 @@ export function StockTab() {
         </button>
       </div>
 
-      <div className="card">
-        {stock.loading ? (
+      <div className={stock.loading && stock.data ? 'card is-busy' : 'card'}>
+        {stock.loading && !stock.data ? (
           <LoadingState label="Loading stock…" />
         ) : stock.error ? (
           <ErrorState error={stock.error} retry={stock.reload} />
@@ -97,14 +98,14 @@ export function StockTab() {
           />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
                     <SortTh label="Stock key" k="key" text state={sort} onSort={onSort} />
                     <SortTh label="Stock" k="stock" num state={sort} onSort={onSort} />
                     <SortTh label="Max" k="max" num state={sort} onSort={onSort} />
-                    <th>Linked serials</th>
+                    <SortTh label="Linked serials" k="linked" state={sort} onSort={onSort} />
                     <SortTh label="State" k="state" text state={sort} onSort={onSort} />
                     <th className="actions">Actions</th>
                   </tr>
@@ -164,7 +165,7 @@ export function StockTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={stock.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}
@@ -667,7 +668,7 @@ function PurgeStockDialog({
     try {
       // No Idempotency-Key: purge is a hard delete, so replaying it is a no-op by construction.
       const res = await api.purgeStock(gameId, row.stockKey, row.stockKey);
-      toast.success(`Purged ${row.stockKey}. ${res.ledgerRowsDeleted.toLocaleString()} ledger row(s) deleted.`);
+      toast.success(`Purged ${row.stockKey}. ${res.ledgerRowsDeleted.toLocaleString('en-US')} ledger row(s) deleted.`);
       onDone();
     } catch (err) {
       setError(err);

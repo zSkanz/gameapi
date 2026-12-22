@@ -15,6 +15,7 @@ import {
   Spinner,
   num,
   useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -74,8 +75,8 @@ export function SerialTab() {
         </button>
       </div>
 
-      <div className="card">
-        {serial.loading ? (
+      <div className={serial.loading && serial.data ? 'card is-busy' : 'card'}>
+        {serial.loading && !serial.data ? (
           <LoadingState label="Loading serials…" />
         ) : serial.error ? (
           <ErrorState error={serial.error} retry={serial.reload} />
@@ -86,7 +87,7 @@ export function SerialTab() {
           />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -183,7 +184,7 @@ export function SerialTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={serial.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}
@@ -530,7 +531,7 @@ function IssueDialog({
           <>
             <div className="stat">
               <div className="stat-label">Issued serial</div>
-              <div className="stat-value">#{result.serial.toLocaleString()}</div>
+              <div className="stat-value">#{result.serial.toLocaleString('en-US')}</div>
             </div>
             <div className="hint">
               {result.remaining === null ? 'Uncapped.' : `${num(result.remaining)} remaining.`}

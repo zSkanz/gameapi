@@ -3,7 +3,7 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import { api, type RobloxExperience } from '../api';
 import { SortTh, at, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
-import { Alert, CollapsibleCard, ErrorState, LoadingState, Spinner, TimeCell, num } from '../ui';
+import { Alert, CollapsibleCard, ErrorState, LoadingState, Spinner, TimeCell, num, TableWrap } from '../ui';
 
 /** 44749017960 -> "44.7B"; the exact figure is one hover away. */
 export const compact = (n: number): string =>
@@ -124,7 +124,7 @@ export function ExperienceView({
           {d.badges.items.length === 0 ? (
             <div className="hint">This experience has no badges.</div>
           ) : (
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -153,7 +153,7 @@ export function ExperienceView({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           )}
         </CollapsibleCard>
       ) : null}
@@ -164,7 +164,7 @@ export function ExperienceView({
           {d.gamePasses.items.length === 0 ? (
             <div className="hint">This experience has no game passes.</div>
           ) : (
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
@@ -191,7 +191,7 @@ export function ExperienceView({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           )}
         </CollapsibleCard>
       ) : null}

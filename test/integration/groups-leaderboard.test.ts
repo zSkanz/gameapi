@@ -43,6 +43,18 @@ describe.skipIf(!DB_URL)('group leaderboards (real Postgres + Redis)', () => {
     expect(names(r.body.data.items)).toEqual(['1:Bravo:1500', '1:Charlie:1500', '3:Alpha:500', '4:Echo:300', '5:Delta:0']);
     const page2 = await call(app, 'GET', `${G}/leaderboard?by=balance:coins&kind=guild&limit=2&offset=2`, t);
     expect(names(page2.body.data.items)).toEqual(['3:Alpha:500', '4:Echo:300']);
+    // Listing by another column reorders the rows and keeps every group's rank.
+    const ranks = new Map(r.body.data.items.map((i: { groupId: string; rank: number }) => [i.groupId, i.rank]));
+    for (const sort of ['rank', 'group', 'kind', 'members', 'leader']) {
+      for (const sortOrder of ['asc', 'desc']) {
+        const s = await call(app, 'GET', `${G}/leaderboard?by=balance:coins&kind=guild&sort=${sort}&sortOrder=${sortOrder}`, t);
+        expect(s.status, `${sort} ${sortOrder}`).toBe(200);
+        expect(new Map(s.body.data.items.map((i: { groupId: string; rank: number }) => [i.groupId, i.rank]))).toEqual(ranks);
+        const names = s.body.data.items.map((i: { name: string }) => i.name.toLowerCase());
+        if (sort === 'group') expect(names).toEqual(sortOrder === 'asc' ? [...names].sort() : [...names].sort().reverse());
+      }
+    }
+    expect((await call(app, 'GET', `${G}/leaderboard?by=members&sort=nope`, t)).status).toBe(400);
     const asc = await call(app, 'GET', `${G}/leaderboard?by=balance:coins&kind=guild&order=asc&limit=1`, t);
     expect(names(asc.body.data.items)).toEqual(['1:Delta:0']);
   });

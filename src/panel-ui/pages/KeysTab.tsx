@@ -16,6 +16,7 @@ import {
   Spinner,
   TimeCell,
   useToast,
+  TableWrap,
 } from '../ui';
 import type { GameContext } from './GameDetail';
 
@@ -27,7 +28,7 @@ export function KeysTab() {
 
   const [includeRevoked, setIncludeRevoked] = useState(false);
   const [offset, setOffset] = useState(0);
-  const [sort, onSort] = useSort<'label' | 'keyId' | 'created' | 'lastUsed' | 'state'>('created', 'desc', () => setOffset(0));
+  const [sort, onSort] = useSort<'label' | 'keyId' | 'scopes' | 'created' | 'lastUsed' | 'state'>('created', 'desc', () => setOffset(0));
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ApiKey | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
@@ -69,8 +70,8 @@ export function KeysTab() {
         never this panel.
       </Alert>
 
-      <div className="card">
-        {keys.loading ? (
+      <div className={keys.loading && keys.data ? 'card is-busy' : 'card'}>
+        {keys.loading && !keys.data ? (
           <LoadingState label="Loading keys…" />
         ) : keys.error ? (
           <ErrorState error={keys.error} retry={keys.reload} />
@@ -78,13 +79,13 @@ export function KeysTab() {
           <EmptyState title="No API keys yet" msg="Create one to let this game talk to the API." />
         ) : (
           <>
-            <div className="table-wrap">
+            <TableWrap>
               <table className="table">
                 <thead>
                   <tr>
                     <SortTh label="Label" k="label" text state={sort} onSort={onSort} />
                     <SortTh label="Key ID" k="keyId" text state={sort} onSort={onSort} />
-                    <th>Scopes</th>
+                    <SortTh label="Scopes" k="scopes" state={sort} onSort={onSort} />
                     <SortTh label="Created" k="created" state={sort} onSort={onSort} />
                     <SortTh label="Last used" k="lastUsed" state={sort} onSort={onSort} />
                     <SortTh label="State" k="state" text state={sort} onSort={onSort} />
@@ -153,7 +154,7 @@ export function KeysTab() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
             <Pager total={keys.data.total} limit={LIMIT} offset={offset} onOffset={setOffset} />
           </>
         )}

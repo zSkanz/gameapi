@@ -17,6 +17,8 @@ import {
   Spinner,
   TimeCell,
   useToast,
+  PageHeader,
+  TableWrap,
 } from '../ui';
 
 export function Accounts() {
@@ -51,28 +53,26 @@ export function Accounts() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Accounts</h1>
-          <div className="page-sub">
-            Who can sign in. Owners and admins reach every game; members only the projects they were added to.
-          </div>
-        </div>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>
-          <Plus size={14} />
-          New account
-        </button>
-      </div>
+      <PageHeader
+        title="Accounts"
+        sub="Who can sign in. Owners and admins reach every game; members only the projects they were added to."
+        actions={
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Plus size={14} />
+            New account
+          </button>
+        }
+      />
 
-      <div className="card">
-        {users.loading ? (
+      <div className={users.loading && users.data ? 'card is-busy' : 'card'}>
+        {users.loading && !users.data ? (
           <LoadingState label="Loading accounts…" />
         ) : users.error ? (
           <ErrorState error={users.error} retry={users.reload} />
         ) : !users.data || users.data.items.length === 0 ? (
           <EmptyState title="No accounts" msg="That should not be possible — you are signed in." />
         ) : (
-          <div className="table-wrap">
+          <TableWrap>
             <table className="table">
               <thead>
                 <tr>
@@ -160,7 +160,7 @@ export function Accounts() {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </div>
 
