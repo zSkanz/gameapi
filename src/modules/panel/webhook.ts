@@ -1,3 +1,4 @@
+import { RESET_BACKUP_DAYS, RESET_LABEL, type ResetItem } from './reset';
 import type { Pool } from 'pg';
 import type { FastifyBaseLogger } from 'fastify';
 import { Errors } from '../../core/errors/app-error';
@@ -526,6 +527,12 @@ export function describeAction(ctx: ActionContext): Described | null {
   }
 
   // ---- game ----
+  if (r.endsWith('/games/:gameId/reset') || r.endsWith('/reset/:resetId/restore')) {
+    const names = Array.isArray(res.items) ? res.items.map((i) => RESET_LABEL[i as ResetItem] ?? line(i)).join(', ') : '?';
+    return r.endsWith('/restore')
+      ? D({ emoji: '♻️', title: 'Game data restore started', category: 'Game', tab: 'reset', colour: COLOUR.create, text: `is restoring a data backup of this game: **${names}**`, fields: [f('Data', names, false), f('Effect', 'Replaces what is there now, which is backed up first.', false)] })
+      : D({ emoji: '🧹', title: 'Game data reset started', category: 'Game', tab: 'reset', colour: COLOUR.destroy, text: `is erasing data of this game: **${names}**`, fields: [f('Data', names, false), f('Backup', `Kept for ${RESET_BACKUP_DAYS} days; it can be restored from the panel.`, false)] });
+  }
   if (r.endsWith('/games/:gameId') && m === 'DELETE') {
     return D({ emoji: '🗑️', title: 'Game deleted', category: 'Game', colour: COLOUR.danger, text: `deleted this game — its API keys stop working`, fields: [f('Keys disabled', n(res.keysDisabled)), f('Effect', 'Game servers are refused. It can be restored.', false)] });
   }

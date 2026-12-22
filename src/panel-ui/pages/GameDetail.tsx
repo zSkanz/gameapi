@@ -98,6 +98,7 @@ export function GameDetail() {
         {g.can.config ? <Tab to="config" label="Config" count={g.configs} /> : null}
         <Tab to="roblox" label="Roblox" />
         <Tab to="client" label="Client" />
+        {g.can.purge ? <Tab to="reset" label="Reset data" /> : null}
       </nav>
 
       {/* Tabs reload the header when they mutate counts (create/delete). */}

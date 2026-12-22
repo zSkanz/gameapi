@@ -153,3 +153,11 @@ describe('what reaches Discord', () => {
   });
 });
 
+
+describe('data reset messages', () => {
+  it('names what is being erased or restored', () => {
+    const say = (routeUrl: string) => describeAction({ method: 'POST', routeUrl, params: { gameId: 'g' }, body: { confirm: 'G' }, result: { items: ['rap', 'scriptData'] } })!;
+    expect(say('/v1/panel/games/:gameId/reset')).toMatchObject({ title: 'Game data reset started', tab: 'reset', text: 'is erasing data of this game: **RAP, Script data**' });
+    expect(say('/v1/panel/games/:gameId/reset/:resetId/restore').title).toBe('Game data restore started');
+  });
+});

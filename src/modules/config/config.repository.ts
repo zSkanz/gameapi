@@ -317,6 +317,11 @@ export class ConfigRepository {
     return load;
   }
 
+  /** Drop the cached values after the row was changed elsewhere (a data reset). */
+  forget(gameId: string): void {
+    this.cache.entries.delete(gameId);
+  }
+
   async state(gameId: string): Promise<ConfigState> {
     const r = await this.pg.query(`SELECT * FROM game_config WHERE game_id = $1`, [gameId]);
     return toState(r.rows[0]);

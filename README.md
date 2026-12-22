@@ -143,6 +143,13 @@ and it has its own rate-limit bucket. While a feature is off, its game routes an
 `403 FEATURE_DISABLED`; the panel can still change its data. If the API is unreachable there is
 no answer at all, which the Roblox client's `watchStatus` reports as everything down.
 
+**Reset data (panel only).** The game's **Reset data** tab erases what you tick, e.g. before a
+launch: groups, RAP, sales, stock, serials, funnels, images, script data, config. Only a project
+owner can, by typing the game name, and no API key ever reaches it. Every erased row goes to a
+backup in the same statement (`game_reset_row`), restorable from the tab for 30 days; a restore
+replaces the current data, which is backed up first. Keys, scripts, webhooks, bots, people and
+settings are never touched. It runs in the background, in batches, so the API keeps answering.
+
 Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and
 429/503 send `Retry-After`.
 

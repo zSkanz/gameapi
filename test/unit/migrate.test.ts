@@ -36,6 +36,7 @@ describe('migrations', () => {
       'modules/discord/sql/026_discord_bot_language.sql',
       'modules/relay/sql/027_webhook_relay.sql',
       'modules/status/sql/028_feature_switch.sql',
+      'modules/panel/sql/029_game_reset.sql',
     ]);
   });
 

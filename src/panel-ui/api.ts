@@ -57,6 +57,31 @@ export interface GameCapabilities {
   audit: boolean;
 }
 
+export type ResetItem = 'groups' | 'rap' | 'sales' | 'stock' | 'serial' | 'funnels' | 'images' | 'scriptData' | 'config';
+
+export interface ResetInfo {
+  gameName: string;
+  backupDays: number;
+  /** count: what a person calls one of these. records: every row erased. capped: "or more". */
+  items: { item: ResetItem; count: number; records: number; capped: boolean }[];
+}
+
+export interface ResetJob {
+  resetId: number;
+  kind: 'reset' | 'restore';
+  sourceId: number | null;
+  items: ResetItem[];
+  doneItems: ResetItem[];
+  records: Partial<Record<ResetItem, number>>;
+  status: 'running' | 'done' | 'failed';
+  error: string | null;
+  by: string;
+  startedAt: string;
+  finishedAt: string | null;
+  expiresAt: string;
+  restorable: boolean;
+}
+
 export interface Project {
   projectId: string;
   name: string;
@@ -254,6 +279,12 @@ export const api = {
     request<ApiKey>('PATCH', `${game(gameId)}/keys/${encodeURIComponent(keyId)}`, { body }),
   revokeKey: (gameId: string, keyId: string) =>
     request<{ keyId: string; label: string; revokedAt: string; effectiveWithinSeconds: number }>('POST', `${game(gameId)}/keys/${encodeURIComponent(keyId)}/revoke`),
+
+  // ---- reset data (project owner) ----
+  resetInfo: (gameId: string, signal?: AbortSignal) => request<ResetInfo>('GET', `${game(gameId)}/reset`, sig(signal)),
+  resetHistory: (gameId: string, signal?: AbortSignal) => request<{ items: ResetJob[] }>('GET', `${game(gameId)}/reset/history`, sig(signal)),
+  resetData: (gameId: string, items: ResetItem[], confirm: string) => request<ResetJob>('POST', `${game(gameId)}/reset`, { body: { items, confirm } }),
+  restoreReset: (gameId: string, resetId: number, confirm: string) => request<ResetJob>('POST', `${game(gameId)}/reset/${resetId}/restore`, { body: { confirm } }),
 
   // ---- status ----
   gameStatus: (gameId: string, signal?: AbortSignal) => request<GameStatus>('GET', `${game(gameId)}/status`, sig(signal)),

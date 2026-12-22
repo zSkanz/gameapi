@@ -16,6 +16,8 @@ import { registerPanelRobloxRoutes } from './roblox.routes';
 import { registerPanelConfigRoutes } from './config.routes';
 import { ConfigRepository } from '../config/config.repository';
 import { registerPanelWebhookRoutes, registerWebhookNotifier } from './webhook.routes';
+import { registerPanelResetRoutes } from './reset.routes';
+import { GameResetService } from './reset';
 import { PanelRepository } from './panel.repository';
 import { registerProjectRoutes } from '../../core/access/projects.routes';
 import { registerRoleRoutes } from '../../core/access/roles.routes';
@@ -72,7 +74,9 @@ export async function panelPlugin(scope: FastifyInstance): Promise<void> {
   registerPanelWebhookRoutes(scope);
   registerPanelRobloxRoutes(scope);
   registerPanelFunnelRoutes(scope, funnelRepo);
-  registerPanelConfigRoutes(scope, new ConfigRepository(pg));
+  const configRepo = new ConfigRepository(pg);
+  registerPanelConfigRoutes(scope, configRepo);
+  registerPanelResetRoutes(scope, new GameResetService(pg, scope.log, stockCache, configRepo));
 
   // Projects, members, roles, project API keys, audit log and global roles: the API's access
   // routes, mounted at /v1/panel/admin/*.

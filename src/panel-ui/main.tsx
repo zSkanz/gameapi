@@ -14,6 +14,7 @@ import { KeysTab } from './pages/KeysTab';
 import { WebhookTab } from './pages/WebhookTab';
 import { RelayTab } from './pages/RelayTab';
 import { StatusTab } from './pages/StatusTab';
+import { ResetTab } from './pages/ResetTab';
 import { RobloxTab } from './pages/RobloxTab';
 import { ClientTab } from './pages/ClientTab';
 import { FunnelTab } from './pages/FunnelTab';
@@ -121,6 +122,7 @@ function App() {
             <Route path="discord" element={<DiscordBotTab />} />
             <Route path="roblox" element={<RobloxTab />} />
             <Route path="client" element={<ClientTab />} />
+            <Route path="reset" element={<ResetTab />} />
             {/* Nested rather than two sibling paths, so the detail page's relative ".." lands
                 on the list. In v6 ".." walks the route hierarchy, not the URL — as one flat
                 "funnels/:funnelName" route it would climb past the list to the game. */}
