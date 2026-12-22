@@ -46,6 +46,9 @@
 --   -- funnels (same shape as AnalyticsService): QUEUED and sent in batches, never one per call
 --   api:logOnboardingFunnelStep(player, 1, "Spawned")
 --   api:logFunnelStep(player, "Shop", sessionId, 2, "Opened item")
+--   -- optional: say what the player is on, once, and every funnel can be read per platform.
+--   -- The names are yours: a new one creates its category in the panel
+--   api:setPlayerPlatform(player, "Console", "PlayStation")
 --
 --   -- Discord (or any webhook) through the API, which Discord does not block like Roblox
 --   api:sendWebhook("purchases", { content = `{player.Name} bought the Dragon Sword` })
@@ -169,7 +172,10 @@ type FunnelEvent = {
 	at: number,
 	msSincePrev: number?,
 	customFields: CustomFields?,
+	platform: string?,
+	subplatform: string?,
 }
+type PlayerPlatform = { platform: string, subplatform: string? }
 type FunnelBucket = { kind: string, steps: { [number]: string }, maxStep: number, events: { FunnelEvent } }
 
 -- Shared by every config snapshot of one client: the latest published version and test overrides.
@@ -220,6 +226,7 @@ export type GameApi = typeof(setmetatable(
 		_statusWatch: any, -- the StatusWatch the whole server shares; nil until first requested
 		_funnelQueue: { [string]: FunnelBucket },
 		_lastStepAt: { [string]: number },
+		_platforms: { [number]: PlayerPlatform },
 		_config: ConfigState,
 		_images: { [string]: { at: number, image: ImageData } },
 	},
@@ -439,6 +446,7 @@ function GameApi.new(config: Config): GameApi
 		-- Last step time per (funnel, player, session), so msSincePrev measures the PLAYER
 		-- rather than the flush interval.
 		_lastStepAt = {},
+		_platforms = {},
 		_images = {},
 		_config = {
 			loaded = false,
@@ -1208,6 +1216,7 @@ function GameApi._queueFunnelStep(
 	const prev = self._lastStepAt[runKey]
 	self._lastStepAt[runKey] = nowMs
 
+	const known = self._platforms[userId]
 	table.insert(b.events, {
 		playerId = userId,
 		step = step,
@@ -1216,6 +1225,8 @@ function GameApi._queueFunnelStep(
 		-- nil when the previous step was not seen here; the server leaves nil out of averages.
 		msSincePrev = if prev then math.max(0, nowMs - prev) else nil,
 		customFields = customFields,
+		platform = if known then known.platform else nil,
+		subplatform = if known then known.subplatform else nil,
 	})
 
 	if #b.events >= FUNNEL_FLUSH_SIZE then
@@ -1223,14 +1234,31 @@ function GameApi._queueFunnelStep(
 	end
 end
 
--- Drop a player's step timings once they are gone, so the table does not grow forever.
+-- Drop what is kept per player once they are gone, so the tables do not grow forever.
 function GameApi._forgetPlayer(self: GameApi, userId: number)
+	-- The flush before this can take seconds; someone who already rejoined keeps their new data.
+	if Players:GetPlayerByUserId(userId) then
+		return
+	end
+	self._platforms[userId] = nil
 	const needle = `|{string.format("%d", userId)}|`
 	for key in self._lastStepAt do
 		if string.find(key, needle, 1, true) then
 			self._lastStepAt[key] = nil
 		end
 	end
+end
+
+-- Say what a player is on, so every funnel can be read in total or per platform. Call it once per
+-- player; steps still queued get it too. Any text works and a new name creates its category in the
+-- panel: ("Mobile"), ("Desktop"), ("Console", "PlayStation")... Case does not matter. An attempt
+-- keeps the first platform it was logged with. Pass nil to clear.
+--
+-- Roblox does not tell the server the device: a LocalScript has to work it out and send it (the
+-- panel's Funnels tab has one to paste). A client can lie, so check the name against your own list.
+function GameApi.setPlayerPlatform(self: GameApi, player: PlayerRef, platform: string?, subplatform: string?)
+	const userId: number = if typeof(player) == "Instance" then (player :: Player).UserId else player :: number
+	self._platforms[userId] = if platform and platform ~= "" then { platform = platform, subplatform = subplatform } else nil
 end
 
 -- The one unnamed funnel per experience. Mirrors LogOnboardingFunnelStepEvent.
@@ -1266,6 +1294,14 @@ function GameApi.flushFunnels(self: GameApi)
 		-- Take the batch BEFORE the request, so a retry never resends events queued meanwhile.
 		const events = bucket.events
 		bucket.events = {}
+		-- The first steps are often logged before the player's device has answered.
+		for _, event in events do
+			const known = self._platforms[event.playerId]
+			if known and not event.platform then
+				event.platform = known.platform
+				event.subplatform = known.subplatform
+			end
+		end
 
 		const steps = {}
 		for i = 1, bucket.maxStep do

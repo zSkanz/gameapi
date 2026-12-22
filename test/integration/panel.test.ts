@@ -192,6 +192,71 @@ describe.skipIf(!DB_URL)('admin panel', () => {
     expect((await get('range=7d&interval=week')).status).toBe(400);
   });
 
+  it('funnels split by the platforms the game names', async () => {
+    const log = async (events: Record<string, unknown>[]) => {
+      const r = await call(app, 'POST', '/v1/games/g1/funnel/log', {
+        token: ROOT_KEY,
+        body: { funnelName: 'Shop', kind: 'custom', steps: ['open', 'buy'], events },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+    };
+    const get = async (q = '') => {
+      const r = await panel('GET', `/games/g1/funnels/Shop?range=1d${q}`, { cookie: ownerCookie });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return r.body.data;
+    };
+    await log([
+      { playerId: 1, step: 1, platform: 'Console', subplatform: 'PlayStation' },
+      { playerId: 1, step: 2, msSincePrev: 1000, platform: 'Console', subplatform: 'PlayStation' },
+      { playerId: 2, step: 1, platform: ' console\u0000 ', subplatform: 'Xbox' },
+      { playerId: 3, step: 1, platform: 'Mobile' },
+      { playerId: 4, step: 1 },
+      { playerId: 5, step: 1, subplatform: 'PlayStation' }, // a detail of nothing
+      { playerId: 6, step: 1, platform: 'Console' },
+    ]);
+    // Later steps: 3 moves to another device, 4 is identified late, 6 gets its detail late.
+    await log([
+      { playerId: 3, step: 2, msSincePrev: 3000, platform: 'Console', subplatform: 'Xbox' },
+      { playerId: 4, step: 2, msSincePrev: 5000, platform: 'Smart Fridge' },
+      { playerId: 6, step: 2, msSincePrev: 7000, platform: 'CONSOLE', subplatform: 'Xbox' },
+    ]);
+
+    const all = await get();
+    const tree = Object.fromEntries(
+      all.platforms.map((p: any) => [p.platform, [p.entrants, p.completed, Object.fromEntries(p.subplatforms.map((s: any) => [s.subplatform, s.entrants]))]]),
+    );
+    expect(tree).toEqual({
+      Console: [3, 2, { PlayStation: 1, Xbox: 2 }],
+      Mobile: [1, 1, {}],
+      'Smart Fridge': [1, 1, {}],
+      null: [1, 0, {}],
+    });
+    expect(all.entrants).toBe(6);
+    expect(all.steps[1].avgMs).toBe(4000);
+
+    const shape = (d: any) => [d.entrants, d.completed, d.steps[1].avgMs, d.buckets.reduce((n: number, b: any) => n + b.entrants, 0)];
+    const console_ = await get('&platform=console');
+    expect(shape(console_)).toEqual([3, 2, 4000, 3]);
+    expect(console_.platforms).toEqual(all.platforms); // the filter never shrinks its own list
+    expect(shape(await get('&platform=Console&subplatform=Xbox'))).toEqual([2, 1, 7000, 2]);
+    expect(shape(await get('&platform=Mobile'))).toEqual([1, 1, 3000, 1]);
+    expect(shape(await get('&noPlatform=true'))).toEqual([1, 0, null, 1]);
+    expect(shape(await get('&platform=Console&noSubplatform=true'))).toEqual([0, 0, null, 0]);
+    expect(shape(await get('&platform=Nope'))).toEqual([0, 0, null, 0]);
+  });
+
+  it('takes a full funnel batch where every event has a session and a platform', async () => {
+    const events = Array.from({ length: 100 }, (_, i) => ({
+      playerId: 9_000_000_000 + i, step: 12, sessionId: 'a'.repeat(36), at: Math.floor(Date.now() / 1000), msSincePrev: 4210,
+      platform: 'Console', subplatform: 'PlayStation',
+    }));
+    const body = { funnelName: 'Big', kind: 'custom', events };
+    expect(JSON.stringify(body).length).toBeGreaterThan(16_384);
+    const r = await call(app, 'POST', '/v1/games/g1/funnel/log', { token: ROOT_KEY, body });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data.accepted).toBe(100);
+  });
+
   it('soft delete hides a stock key from the game; restore brings it back; purge frees the name', async () => {
     const c = await panel('POST', '/games/g1/stock', { cookie: ownerCookie, idem: idem(), body: { stockKey: 'crown', stock: 5, max: 5 } });
     expect(c.status, JSON.stringify(c.body)).toBe(201);

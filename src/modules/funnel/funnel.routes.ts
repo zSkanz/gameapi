@@ -7,6 +7,12 @@ import type { FunnelRepository } from './funnel.repository';
 import { GameParams, LogBatchBody, parseBody } from './funnel.schemas';
 
 /**
+ * A full batch where every event has a session GUID and a platform is about 18 KB, past the default
+ * body limit. A refused batch is lost data, so this route gets room.
+ */
+const LOG_BODY_LIMIT = 64 * 1024;
+
+/**
  * Routes call the repository directly. Mounted by app.ts under /v1/games/:gameId/funnel.
  *
  * Mirrors Roblox's AnalyticsService so game code reads the same on both sides:
@@ -22,6 +28,7 @@ export function registerFunnelRoutes(app: FastifyInstance, repo: FunnelRepositor
       // plus ON CONFLICT DO NOTHING already makes a replayed batch a no-op, so a header here would
       // be one the handler ignores — the same reasoning as stock's /get.
       preHandler: [requireGame('funnel:write')],
+      bodyLimit: LOG_BODY_LIMIT,
       config: {
         docs: {
           group: 'Funnel',
@@ -29,7 +36,8 @@ export function registerFunnelRoutes(app: FastifyInstance, repo: FunnelRepositor
             `Log funnel steps in a batch (max ${MAX_FUNNEL_BATCH} events). Creates the funnel and its ` +
             `step names on first call. Mirrors Roblox AnalyticsService: kind:"onboarding" is the one ` +
             `unnamed funnel per game, kind:"custom" is a named funnel (max 10). Steps are 1-${MAX_FUNNEL_STEP}. ` +
-            `Retried batches are no-ops, so no Idempotency-Key is needed.`,
+            `An event may carry platform and subplatform as free text ("Console", "PlayStation"): a new ` +
+            `name creates that category in the panel. Retried batches are no-ops, so no Idempotency-Key is needed.`,
           params: { gameId: 'Game identifier (path).' },
           body: LogBatchBody,
           requestExample: {
@@ -37,8 +45,8 @@ export function registerFunnelRoutes(app: FastifyInstance, repo: FunnelRepositor
             kind: 'onboarding',
             steps: ['Gain 12 Speed', 'Pickup First Lucky Block', 'Claim First Lucky Block'],
             events: [
-              { playerId: 1234567890, step: 1, at: 1784180000 },
-              { playerId: 1234567890, step: 2, at: 1784180014, msSincePrev: 14200 },
+              { playerId: 1234567890, step: 1, at: 1784180000, platform: 'Console', subplatform: 'PlayStation' },
+              { playerId: 1234567890, step: 2, at: 1784180014, msSincePrev: 14200, platform: 'Console', subplatform: 'PlayStation' },
             ],
           },
           responseExample: {

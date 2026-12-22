@@ -1041,6 +1041,12 @@ export type FunnelQuery = {
   cf1?: string;
   cf2?: string;
   cf3?: string;
+  /** Only this platform, ignoring case. */
+  platform?: string;
+  subplatform?: string;
+  /** Only the runs that never said which platform (or subplatform). */
+  noPlatform?: boolean;
+  noSubplatform?: boolean;
 };
 
 export interface FunnelRow {
@@ -1073,6 +1079,17 @@ export interface FunnelBucket {
   partial: boolean;
 }
 
+export interface FunnelPlatform {
+  /** The game's own text. null = the run never said. */
+  platform: string | null;
+  entrants: number;
+  completed: number;
+  /** 0..1. */
+  completionRate: number;
+  /** Empty when no run of this platform named one. */
+  subplatforms: { subplatform: string | null; entrants: number; completed: number; completionRate: number }[];
+}
+
 export interface FunnelReport {
   funnelName: string;
   kind: FunnelKind;
@@ -1084,6 +1101,9 @@ export interface FunnelReport {
   completionRate: number;
   steps: FunnelStep[];
   buckets: FunnelBucket[];
+  /** Every platform in the range, not narrowed by the platform filter. */
+  platforms: FunnelPlatform[];
+  platformsTruncated: boolean;
   lastEventAt: string | null;
   /** Optional: the report is about a range, not about row state, so the server may omit it.
    *  Undefined is read as "not deleted" and only decides which owner actions are offered. */

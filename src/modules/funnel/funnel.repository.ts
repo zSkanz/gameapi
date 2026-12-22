@@ -44,6 +44,28 @@ export interface Bucket {
   partial: boolean;
 }
 
+interface PlatformCounts {
+  entrants: number;
+  completed: number;
+  completionRate: number;
+}
+
+/** One category of the platform breakdown. `platform` null = runs that never said. */
+export interface PlatformRow extends PlatformCounts {
+  platform: string | null;
+  /** Empty when no run of this platform named one. Otherwise it adds up to the platform. */
+  subplatforms: (PlatformCounts & { subplatform: string | null })[];
+}
+
+export interface DashboardFilters {
+  cf1?: string;
+  cf2?: string;
+  cf3?: string;
+  /** Matched ignoring case. null = only the runs that never said. */
+  platform?: string | null;
+  subplatform?: string | null;
+}
+
 export interface Dashboard {
   funnelName: string;
   kind: string;
@@ -54,6 +76,10 @@ export interface Dashboard {
   completionRate: number;
   steps: StepRow[];
   buckets: Bucket[];
+  /** Every platform in the range, whatever the platform filter says: it is what the filter offers. */
+  platforms: PlatformRow[];
+  /** More distinct names than MAX_PLATFORM_ROWS: the smallest are missing from `platforms`. */
+  platformsTruncated: boolean;
   lastEventAt: string | null;
   /** Set = deleted. The detail page needs it to offer Restore instead of Delete. */
   deletedAt: string | null;
@@ -75,6 +101,9 @@ const RANGES: Record<Range, { ms: number; bucket: string; label: string }> = {
  */
 const FUNNEL_SWEEP_LOCK_ID = 4_820_116;
 const SWEEP_BATCH = 5000;
+
+/** Platform names are free text from the game, so a mistake there must not flood the panel. */
+const MAX_PLATFORM_ROWS = 200;
 
 /**
  * funnel.last_event_at is written at most this often per funnel. It only drives "last event 3s ago"
@@ -211,10 +240,10 @@ export class FunnelRepository {
                   now() - $9::interval
                 )) AS occurred_at,
                 LEAST(i.ms_since_prev, $10::int) AS ms_since_prev,
-                i.cf1, i.cf2, i.cf3
+                i.cf1, i.cf2, i.cf3, i.platform, i.subplatform
          FROM unnest($3::bigint[], $4::text[], $5::int[], $6::double precision[], $7::int[],
-                     $8::text[], $11::text[], $12::text[])
-                AS i(player_id, session_id, step, at_epoch, ms_since_prev, cf1, cf2, cf3)
+                     $8::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+                AS i(player_id, session_id, step, at_epoch, ms_since_prev, cf1, cf2, cf3, platform, subplatform)
        ),
        ins AS (
          INSERT INTO funnel_event
@@ -233,15 +262,20 @@ export class FunnelRepository {
                 max(i.occurred_at) AS last_step_at,
                 max(i.cf1)         AS cf1,
                 max(i.cf2)         AS cf2,
-                max(i.cf3)         AS cf3
+                max(i.cf3)         AS cf3,
+                -- Same filter and order in both, so the pair comes from one event.
+                (array_agg(i.platform    ORDER BY i.occurred_at, i.step) FILTER (WHERE i.platform IS NOT NULL))[1] AS platform,
+                (array_agg(i.subplatform ORDER BY i.occurred_at, i.step) FILTER (WHERE i.platform IS NOT NULL))[1] AS subplatform
          FROM ins x
          JOIN input i ON i.player_id = x.player_id AND i.session_id = x.session_id AND i.step = x.step
          GROUP BY i.player_id, i.session_id
        ),
        upd AS (
          INSERT INTO funnel_run
-               (game_id, funnel_name, player_id, session_id, started_at, max_step, last_step_at, cf1, cf2, cf3)
-         SELECT $1, $2, player_id, session_id, started_at, max_step, last_step_at, cf1, cf2, cf3 FROM runs
+               (game_id, funnel_name, player_id, session_id, started_at, max_step, last_step_at, cf1, cf2, cf3,
+                platform, subplatform)
+         SELECT $1, $2, player_id, session_id, started_at, max_step, last_step_at, cf1, cf2, cf3,
+                platform, subplatform FROM runs
          ON CONFLICT (game_id, funnel_name, player_id, session_id) DO UPDATE
            -- Monotonic only. A counter here would look harmless and double-count on every retry.
            SET started_at   = LEAST   (funnel_run.started_at,   EXCLUDED.started_at),
@@ -249,7 +283,14 @@ export class FunnelRepository {
                last_step_at = GREATEST(funnel_run.last_step_at, EXCLUDED.last_step_at),
                cf1          = COALESCE(EXCLUDED.cf1, funnel_run.cf1),
                cf2          = COALESCE(EXCLUDED.cf2, funnel_run.cf2),
-               cf3          = COALESCE(EXCLUDED.cf3, funnel_run.cf3)
+               cf3          = COALESCE(EXCLUDED.cf3, funnel_run.cf3),
+               -- The first platform wins, so a run never moves from one category to another.
+               platform     = COALESCE(funnel_run.platform, EXCLUDED.platform),
+               subplatform  = CASE
+                 WHEN funnel_run.platform IS NULL OR lower(funnel_run.platform) = lower(EXCLUDED.platform)
+                 THEN COALESCE(funnel_run.subplatform, EXCLUDED.subplatform)
+                 ELSE funnel_run.subplatform
+               END
          RETURNING 1
        )
        SELECT (SELECT count(*) FROM ins)::int AS accepted,
@@ -267,6 +308,8 @@ export class FunnelRepository {
         FUNNEL_MAX_BACKDATE_MS,
         cols.cf2,
         cols.cf3,
+        cols.platforms,
+        cols.subplatforms,
       ],
     );
 
@@ -313,7 +356,7 @@ export class FunnelRepository {
     funnelName: string,
     range: Range,
     tz: string,
-    filters: { cf1?: string; cf2?: string; cf3?: string } = {},
+    filters: DashboardFilters = {},
     interval: 'auto' | 'hour' | 'day' = 'auto',
   ): Promise<Dashboard> {
     // Deliberately NOT filtered on deleted_at, same as GET /panel/games/:gameId: the panel has to
@@ -338,9 +381,14 @@ export class FunnelRepository {
         : ((
             await this.pg.query(`SELECT (date_trunc($2, $1::timestamptz AT TIME ZONE $3) AT TIME ZONE $3) AS start`, [from, interval, tz])
           ).rows[0].start as Date);
-    const cf = [filters.cf1 ?? null, filters.cf2 ?? null, filters.cf3 ?? null];
+    // The breakdown ignores the platform filter: it is the list the filter is picked from.
+    const { platform: _p, subplatform: _s, ...cfOnly } = filters;
+    const histWhere = runFilter(filters, 5);
+    const seriesWhere = runFilter(filters, 7);
+    const eventWhere = runFilter(filters, 4);
+    const platformWhere = runFilter(cfOnly, 5);
 
-    const [hist, series, names] = await Promise.all([
+    const [hist, series, names, platforms] = await Promise.all([
       // Cohort histogram + the p90 completion time, one scan of funnel_run_cohort_idx.
       this.pg.query(
         `SELECT max_step, count(*)::int AS n,
@@ -349,11 +397,9 @@ export class FunnelRepository {
                 ) FILTER (WHERE max_step >= $4) AS p90_seconds
          FROM funnel_run
          WHERE game_id = $1 AND funnel_name = $2 AND started_at >= $3
-           AND ($5::text IS NULL OR cf1 = $5)
-           AND ($6::text IS NULL OR cf2 = $6)
-           AND ($7::text IS NULL OR cf3 = $7)
+           ${histWhere.sql}
          GROUP BY max_step`,
-        [gameId, funnelName, from, Math.max(stepCount, 1), ...cf],
+        [gameId, funnelName, from, Math.max(stepCount, 1), ...histWhere.params],
       ),
       // The chart. generate_series LEFT JOIN fills empty buckets with zeros so the line is
       // continuous; date_bin's origin is the range start, so the rightmost point ends at now().
@@ -363,18 +409,16 @@ export class FunnelRepository {
                 COALESCE(g.completed, 0)::int AS completed
          FROM generate_series($3::timestamptz, now(), $4::interval) AS b(bucket)
          LEFT JOIN (
-           SELECT date_bin($4::interval, r.started_at AT TIME ZONE $8, $3::timestamptz AT TIME ZONE $8) AS bucket,
+           SELECT date_bin($4::interval, r.started_at AT TIME ZONE $6, $3::timestamptz AT TIME ZONE $6) AS bucket,
                   count(*)::int                                  AS entrants,
                   count(*) FILTER (WHERE r.max_step >= $5)::int   AS completed
            FROM funnel_run r
            WHERE r.game_id = $1 AND r.funnel_name = $2 AND r.started_at >= $3
-             AND ($6::text IS NULL OR r.cf1 = $6)
-             AND ($7::text IS NULL OR r.cf2 = $7)
-             AND ($9::text IS NULL OR r.cf3 = $9)
+             ${seriesWhere.sql}
            GROUP BY 1
-         ) g ON g.bucket = b.bucket AT TIME ZONE $8
+         ) g ON g.bucket = b.bucket AT TIME ZONE $6
          ORDER BY b.bucket`,
-        [gameId, funnelName, seriesFrom, bucket, Math.max(stepCount, 1), cf[0], cf[1], tz, cf[2]],
+        [gameId, funnelName, seriesFrom, bucket, Math.max(stepCount, 1), tz, ...seriesWhere.params],
       ),
       this.pg.query(
         `SELECT s.step, s.step_name,
@@ -382,13 +426,33 @@ export class FunnelRepository {
          FROM funnel_step s
          LEFT JOIN (
            SELECT step, avg(ms_since_prev)::bigint AS avg_ms, count(ms_since_prev)::int AS samples
-           FROM funnel_event
+           FROM funnel_event e
            WHERE game_id = $1 AND funnel_name = $2 AND occurred_at >= $3 AND step > 1
+           ${
+             // Events do not carry the filtered columns, their run does. Joined only when filtering.
+             eventWhere.sql === ''
+               ? ''
+               : `AND EXISTS (
+                    SELECT 1 FROM funnel_run r
+                    WHERE r.game_id = $1 AND r.funnel_name = $2
+                      AND r.player_id = e.player_id AND r.session_id = e.session_id ${eventWhere.sql})`
+           }
            GROUP BY step
          ) t ON t.step = s.step
          WHERE s.game_id = $1 AND s.funnel_name = $2
          ORDER BY s.step`,
-        [gameId, funnelName, from],
+        [gameId, funnelName, from, ...eventWhere.params],
+      ),
+      this.pg.query(
+        `SELECT platform, CASE WHEN platform IS NOT NULL THEN subplatform END AS subplatform,
+                count(*)::int                                AS entrants,
+                count(*) FILTER (WHERE max_step >= $4)::int   AS completed
+         FROM funnel_run
+         WHERE game_id = $1 AND funnel_name = $2 AND started_at >= $3 ${platformWhere.sql}
+         GROUP BY 1, 2
+         ORDER BY entrants DESC, 1, 2
+         LIMIT ${MAX_PLATFORM_ROWS + 1}`,
+        [gameId, funnelName, from, Math.max(stepCount, 1), ...platformWhere.params],
       ),
     ]);
 
@@ -452,6 +516,8 @@ export class FunnelRepository {
       completionRate: entrants === 0 ? 0 : completed / entrants,
       steps,
       buckets,
+      platforms: foldPlatforms(platforms.rows.slice(0, MAX_PLATFORM_ROWS)),
+      platformsTruncated: platforms.rows.length > MAX_PLATFORM_ROWS,
       lastEventAt: m.last_event_at ? (m.last_event_at as Date).toISOString() : null,
       deletedAt: m.deleted_at ? (m.deleted_at as Date).toISOString() : null,
     };
@@ -604,6 +670,66 @@ export class FunnelRepository {
   }
 }
 
+/** The filters as SQL on funnel_run, with parameters numbered from `first`. Empty when none is set. */
+function runFilter(f: DashboardFilters, first: number): { sql: string; params: string[] } {
+  const params: string[] = [];
+  let sql = '';
+  for (const col of ['cf1', 'cf2', 'cf3'] as const) {
+    const v = f[col];
+    if (v !== undefined) sql += ` AND ${col} = $${first + params.push(v) - 1}`;
+  }
+  for (const col of ['platform', 'subplatform'] as const) {
+    const v = f[col];
+    if (v === null) sql += ` AND ${col} IS NULL`;
+    else if (v !== undefined) sql += ` AND lower(${col}) = lower($${first + params.push(v) - 1}::text)`;
+  }
+  return { sql, params };
+}
+
+interface PlatformCountRow {
+  platform: string | null;
+  subplatform: string | null;
+  entrants: number;
+  completed: number;
+}
+
+/**
+ * (platform, subplatform) counts into a tree, most players first. Names that differ only in case
+ * are one category, shown with the spelling most runs use. Rows must arrive biggest first.
+ */
+export function foldPlatforms(rows: PlatformCountRow[]): PlatformRow[] {
+  interface Group {
+    name: string | null;
+    entrants: number;
+    completed: number;
+    subs: Map<string | null, Group>;
+  }
+  const add = (into: Map<string | null, Group>, name: string | null, r: PlatformCountRow): Group => {
+    const key = name === null ? null : name.toLowerCase();
+    let g = into.get(key);
+    if (!g) into.set(key, (g = { name, entrants: 0, completed: 0, subs: new Map() }));
+    g.entrants += r.entrants;
+    g.completed += r.completed;
+    return g;
+  };
+  const top = new Map<string | null, Group>();
+  for (const r of rows) add(add(top, r.platform, r).subs, r.subplatform, r);
+
+  const sorted = (m: Map<string | null, Group>) => [...m.values()].sort((a, b) => b.entrants - a.entrants);
+  const counts = (g: Group): PlatformCounts => ({
+    entrants: g.entrants,
+    completed: g.completed,
+    completionRate: g.entrants === 0 ? 0 : g.completed / g.entrants,
+  });
+  return sorted(top).map((g) => ({
+    platform: g.name,
+    ...counts(g),
+    subplatforms: [...g.subs.keys()].some((k) => k !== null)
+      ? sorted(g.subs).map((s) => ({ subplatform: s.name, ...counts(s) }))
+      : [],
+  }));
+}
+
 /** Flatten a batch into the parallel arrays the ingest statement unnests. */
 function columnsOf(events: FunnelEventInput[]) {
   return {
@@ -615,5 +741,7 @@ function columnsOf(events: FunnelEventInput[]) {
     cf1: events.map((e) => e.customFields?.CustomField01 ?? null),
     cf2: events.map((e) => e.customFields?.CustomField02 ?? null),
     cf3: events.map((e) => e.customFields?.CustomField03 ?? null),
+    platforms: events.map((e) => e.platform || null),
+    subplatforms: events.map((e) => (e.platform && e.subplatform) || null),
   };
 }

@@ -1902,6 +1902,40 @@ dialog::backdrop {
    The range picker. Deliberately NOT .tab: it sits directly under the route tab bar, and two
    underline-style controls stacked read as one confused two-row nav. This one is a pill group,
    so the eye separates "which page" from "which window of time" instantly. */
+/* Funnel detail: platform filter and breakdown. */
+.platform-select {
+  width: auto;
+  max-width: 220px;
+  height: 32px;
+}
+
+.platform-row {
+  cursor: pointer;
+}
+
+.platform-row.is-picked td {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.platform-pick {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.table td.platform-sub {
+  padding-left: calc(var(--sp-4) * 2.5);
+}
+
+.platform-sub .platform-pick {
+  font-weight: 400;
+}
+
 .seg {
   display: inline-flex;
   gap: 2px;

@@ -37,6 +37,7 @@ describe('migrations', () => {
       'modules/relay/sql/027_webhook_relay.sql',
       'modules/status/sql/028_feature_switch.sql',
       'modules/panel/sql/029_game_reset.sql',
+      'modules/funnel/sql/030_funnel_platform.sql',
     ]);
   });
 

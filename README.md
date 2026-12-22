@@ -143,6 +143,13 @@ and it has its own rate-limit bucket. While a feature is off, its game routes an
 `403 FEATURE_DISABLED`; the panel can still change its data. If the API is unreachable there is
 no answer at all, which the Roblox client's `watchStatus` reports as everything down.
 
+**Funnels per platform.** An event on `POST funnel/log` may carry `platform` and `subplatform`
+as free text (`"Console"`, `"PlayStation"`); in the Roblox client, `api:setPlayerPlatform(player,
+"Console", "PlayStation")` once per player covers every funnel. There is no fixed list: a new
+name creates its category, names that differ only in case are the same one, and each run counts in
+the first platform it reported, so the categories add up to the total. The panel shows a funnel in
+total or for one category. Runs without a platform appear as "Not informed".
+
 **Reset data (panel only).** The game's **Reset data** tab erases what you tick, e.g. before a
 launch: groups, RAP, sales, stock, serials, funnels, images, script data, config. Only a project
 owner can, by typing the game name, and no API key ever reaches it. Every erased row goes to a

@@ -1,12 +1,38 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { ChevronLeft, Flame, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { api, errorMessage, isApiError, type FunnelRange, type FunnelStep, type ChartInterval } from '../api';
-import { SortTh } from '../sort';
+import { api, errorMessage, isApiError, type FunnelPlatform, type FunnelRange, type FunnelStep, type ChartInterval } from '../api';
+import { SortTh, sortRows, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { IntervalPicker, LineChart, MeterCell, type ChartPoint } from '../chart';
 import { Alert, ConfirmModal, EmptyState, ErrorState, LoadingState, Spinner, num, relTime, useToast, TableWrap, absTime } from '../ui';
 import type { GameContext } from './GameDetail';
+
+/** undefined = not narrowed; null = the runs that never said. */
+interface PlatformFilter {
+  platform?: string | null;
+  subplatform?: string | null;
+}
+
+const NOT_INFORMED = 'Not informed';
+
+const platformLabel = (f: PlatformFilter): string =>
+  f.platform === undefined
+    ? 'All platforms'
+    : [f.platform, ...(f.subplatform === undefined ? [] : [f.subplatform])].map((n) => n ?? NOT_INFORMED).join(' · ');
+
+const same = (a: PlatformFilter, b: PlatformFilter): boolean =>
+  a.platform?.toLowerCase() === b.platform?.toLowerCase() &&
+  (a.platform === null) === (b.platform === null) &&
+  a.subplatform?.toLowerCase() === b.subplatform?.toLowerCase() &&
+  (a.subplatform === null) === (b.subplatform === null);
+
+/** Everything the picker offers: each platform, followed by its subplatforms. */
+const platformChoices = (platforms: FunnelPlatform[]): PlatformFilter[] =>
+  platforms.flatMap((p) => [
+    { platform: p.platform },
+    ...p.subplatforms.map((s) => ({ platform: p.platform, subplatform: s.subplatform })),
+  ]);
 
 const RANGES: { id: FunnelRange; label: string }[] = [
   { id: '1h', label: '1 Hour' },
@@ -29,12 +55,26 @@ export function FunnelDetail() {
   // panel, and a month should be a click rather than the cost of opening the page.
   const [range, setRange] = useState<FunnelRange>('7d');
   const [interval, setInterval_] = useState<ChartInterval>('auto');
+  const [filter, setFilter] = useState<PlatformFilter>({});
   const [action, setAction] = useState<'delete' | 'purge' | null>(null);
   const [loadedAt, setLoadedAt] = useState(() => new Date().toISOString());
 
   const report = useAsync(
-    (signal) => api.getFunnel(gameId, funnelName, { range, tz: TZ, interval }, signal),
-    [gameId, funnelName, range, interval],
+    (signal) => api.getFunnel(
+        gameId,
+        funnelName,
+        {
+          range,
+          tz: TZ,
+          interval,
+          platform: filter.platform ?? undefined,
+          subplatform: filter.subplatform ?? undefined,
+          noPlatform: filter.platform === null || undefined,
+          noSubplatform: filter.subplatform === null || undefined,
+        },
+        signal,
+      ),
+    [gameId, funnelName, range, interval, filter],
   );
 
   useEffect(() => {
@@ -94,6 +134,11 @@ export function FunnelDetail() {
 
   const deleted = !!d.deletedAt;
 
+  // The picked one stays on the list when a shorter range has none of it, or the select would
+  // show "All platforms" over filtered numbers.
+  const choices = platformChoices(d.platforms);
+  if (filter.platform !== undefined && !choices.some((c) => same(c, filter))) choices.push(filter);
+
   return (
     <div className="stack">
       <div className="row row-wrap">
@@ -128,6 +173,21 @@ export function FunnelDetail() {
           ))}
         </div>
         <IntervalPicker value={interval} onChange={setInterval_} disabled={report.loading} allowDay={range === '7d' || range === '30d'} />
+
+        <select
+          className="select platform-select"
+          aria-label="Platform"
+          value={filter.platform === undefined ? '' : String(choices.findIndex((c) => same(c, filter)))}
+          disabled={report.loading}
+          onChange={(e) => setFilter(e.target.value === '' ? {} : choices[Number(e.target.value)]!)}
+        >
+          <option value="">All platforms</option>
+          {choices.map((c, i) => (
+            <option key={i} value={i}>
+              {platformLabel(c)}
+            </option>
+          ))}
+        </select>
 
         <button className="btn btn-sm" onClick={report.reload} disabled={report.loading}>
           {report.loading ? <Spinner size={13} /> : <RefreshCw size={13} />}
@@ -190,7 +250,25 @@ export function FunnelDetail() {
 
         <div className="card">
           <div className="card-head">
-            <span className="card-title">Steps</span>
+            <span className="card-title">Platforms</span>
+            <div className="spacer" />
+            <span className="hint">
+              {d.platformsTruncated ? 'Too many different names, showing the biggest' : 'Click one to see only its numbers'}
+            </span>
+          </div>
+          {d.platforms.some((p) => p.platform !== null) ? (
+            <PlatformTable platforms={d.platforms} filter={filter} onPick={setFilter} />
+          ) : (
+            <EmptyState
+              title="No platform in this range"
+              msg="Categories appear here by themselves once the game calls setPlayerPlatform. The guide on the Funnels tab has the scripts."
+            />
+          )}
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <span className="card-title">Steps{filter.platform === undefined ? '' : `: ${platformLabel(filter)}`}</span>
           </div>
           {d.steps.length === 0 ? (
             <EmptyState title="No steps in this range" msg="Nothing was logged for this funnel in the window above." />
@@ -221,6 +299,91 @@ export function FunnelDetail() {
         />
       ) : null}
     </div>
+  );
+}
+
+type PlatformSort = 'name' | 'entrants' | 'share' | 'completed' | 'completionRate';
+
+/**
+ * Players per platform, subplatforms under their own platform. Sorting orders the platforms, and
+ * the subplatforms inside each, so a child never leaves its parent. Always the whole range: the
+ * filter highlights a row here instead of hiding the others.
+ */
+function PlatformTable({
+  platforms,
+  filter,
+  onPick,
+}: {
+  platforms: FunnelPlatform[];
+  filter: PlatformFilter;
+  onPick: (f: PlatformFilter) => void;
+}) {
+  const [sort, onSort] = useSort<PlatformSort>('entrants', 'desc');
+  const total = platforms.reduce((n, p) => n + p.entrants, 0);
+
+  type Row = { name: string | null; entrants: number; completed: number; completionRate: number };
+  const by = {
+    name: (r: Row) => r.name,
+    entrants: (r: Row) => r.entrants,
+    share: (r: Row) => r.entrants,
+    completed: (r: Row) => r.completed,
+    completionRate: (r: Row) => r.completionRate,
+  };
+  const rows = sortRows(platforms.map((p) => ({ ...p, name: p.platform })), sort, by).flatMap((p) => [
+    { row: p as Row, pick: { platform: p.platform } as PlatformFilter },
+    ...sortRows(p.subplatforms.map((s) => ({ ...s, name: s.subplatform })), sort, by).map((s) => ({
+      row: s as Row,
+      pick: { platform: p.platform, subplatform: s.subplatform } as PlatformFilter,
+    })),
+  ]);
+
+  return (
+    <TableWrap>
+      <table className="table">
+        <thead>
+          <tr>
+            <SortTh label="Platform" k="name" text state={sort} onSort={onSort} />
+            <SortTh label="Players" k="entrants" num state={sort} onSort={onSort} />
+            <SortTh label="Share" k="share" num state={sort} onSort={onSort} />
+            <SortTh label="Completed" k="completed" num state={sort} onSort={onSort} />
+            <SortTh label="Completion rate" k="completionRate" state={sort} onSort={onSort} />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ row, pick }) => {
+            const picked = same(pick, filter);
+            const toggle = () => onPick(picked ? {} : pick);
+            return (
+              <tr
+                key={JSON.stringify([pick.platform, 'subplatform' in pick, pick.subplatform])}
+                className={picked ? 'platform-row is-picked' : 'platform-row'}
+                onClick={toggle}
+              >
+                <td className={'subplatform' in pick ? 'platform-sub' : undefined}>
+                  <button
+                    type="button"
+                    className="platform-pick"
+                    aria-pressed={picked}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggle();
+                    }}
+                  >
+                    {row.name ?? <span style={{ color: 'var(--fg-subtle)' }}>{NOT_INFORMED}</span>}
+                  </button>
+                </td>
+                <td className="num">{num(row.entrants)}</td>
+                <td className="num">{pct(total === 0 ? 0 : row.entrants / total)}</td>
+                <td className="num">{num(row.completed)}</td>
+                <td>
+                  <MeterCell value={row.completionRate} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </TableWrap>
   );
 }
 

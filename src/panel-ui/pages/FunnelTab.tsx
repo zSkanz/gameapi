@@ -141,13 +141,56 @@ local function onShopOpened(player)
 \t-- api:logFunnelStep(player, "ShopCheckout", sessionId, 3, "Purchased")
 end
 
+-- Optional: split every funnel by platform. The LocalScript below sends the names; this list
+-- decides which ones you accept, because a client can send anything. Add or rename freely:
+-- a new name creates its category in the panel by itself.
+local PLATFORMS: { [string]: { string } } = {
+\tMobile = {},
+\tDesktop = {},
+\tVR = {},
+\tConsole = { "PlayStation", "Xbox" },
+}
+local remote = Instance.new("RemoteEvent")
+remote.Name = "ReportPlatform"
+remote.Parent = game:GetService("ReplicatedStorage")
+remote.OnServerEvent:Connect(function(player, platform, subplatform)
+\tlocal subplatforms = if type(platform) == "string" then PLATFORMS[platform] else nil
+\tif subplatforms then
+\t\tapi:setPlayerPlatform(player, platform, if table.find(subplatforms, subplatform) then subplatform else nil)
+\tend
+end)
+
 -- Optional: segment the dashboard. Only these three keys exist, exactly as on Roblox.
 -- api:logOnboardingFunnelStep(player, 2, "Picked Up First Item", {
 -- \tCustomField01 = "Starter - Sword",
--- \tCustomField02 = "Platform - Mobile",
+-- \tCustomField02 = "Level - 10",
 -- })
 
 return onShopOpened`;
+
+  const platformCode = `--!strict
+-- StarterPlayer/StarterPlayerScripts/ReportPlatform.client.lua (a LocalScript)
+-- Roblox does not tell a game the exact device, so this is a best guess from what it does expose.
+local GuiService = game:GetService("GuiService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
+
+local function detect(): (string, string?)
+\tif VRService.VREnabled then
+\t\treturn "VR", nil
+\telseif GuiService:IsTenFootInterface() then
+\t\t-- TV interface. The controller's button names tell PlayStation from Xbox.
+\t\tlocal button = UserInputService:GetStringForKeyCode(Enum.KeyCode.ButtonA)
+\t\treturn "Console", if button == "ButtonCross" then "PlayStation" else "Xbox"
+\telseif UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+\t\treturn "Mobile", nil
+\tend
+\treturn "Desktop", nil
+end
+
+local remote = ReplicatedStorage:WaitForChild("ReportPlatform") :: RemoteEvent
+remote:FireServer(detect())`;
 
   return (
     <CollapsibleCard
@@ -190,6 +233,18 @@ return onShopOpened`;
         <CopyButton value={code} label="Copy script" />
       </div>
       <Luau code={code} />
+
+      <div className="row">
+        <span className="label">Optional, for platforms: a LocalScript in StarterPlayerScripts</span>
+        <div className="spacer" />
+        <CopyButton value={platformCode} label="Copy LocalScript" />
+      </div>
+      <Luau code={platformCode} />
+      <div className="hint">
+        The platform names are whatever your game sends to <span className="mono">setPlayerPlatform</span>: a new
+        name creates its category. Roblox does not reveal the exact device, so the detection above is a guess
+        and can miss, for example on unusual controllers.
+      </div>
 
       <div className="hint">
         The arguments match{' '}

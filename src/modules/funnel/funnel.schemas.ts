@@ -37,6 +37,20 @@ const CustomFields = z
   .passthrough()
   .optional();
 
+/** Longest platform name kept. Longer ones are cut, not rejected. */
+const MAX_PLATFORM_LENGTH = 64;
+
+/**
+ * The game decides which platforms exist, so any text is a valid one. Only tidied up: control
+ * characters and repeated spaces would make two categories that look the same. '' means "not
+ * informed". Never a rejection: one odd name must not lose the whole batch.
+ */
+const platformName = z
+  .string()
+  .max(200)
+  .overwrite((s) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, MAX_PLATFORM_LENGTH).trim())
+  .optional();
+
 const FunnelEvent = z
   .object({
     /**
@@ -76,6 +90,10 @@ const FunnelEvent = z
     // unbounded value overflows the cast and 500s; a week is already far beyond any real step gap.
     msSincePrev: z.number().int().min(0).max(604_800_000).optional(),
     customFields: CustomFields,
+    /** What the player is on, in the game's own words: "Mobile", "Desktop", "Console"... */
+    platform: platformName,
+    /** Optional detail of `platform`, e.g. "PlayStation" under "Console". Ignored without one. */
+    subplatform: platformName,
   })
   .strict();
 

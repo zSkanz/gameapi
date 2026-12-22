@@ -30,6 +30,11 @@ const DashboardQuery = z.object({
   cf1: z.string().max(200).optional(),
   cf2: z.string().max(200).optional(),
   cf3: z.string().max(200).optional(),
+  // Names come from the game, so "the runs that never said" needs its own flag, not a magic name.
+  platform: z.string().max(200).optional(),
+  subplatform: z.string().max(200).optional(),
+  noPlatform: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  noSubplatform: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 });
 
 const RenameBody = z.object({ displayName: z.string().min(1).max(120).nullable() }).strict();
@@ -53,9 +58,12 @@ export function registerPanelFunnelRoutes(app: FastifyInstance, repo: FunnelRepo
 
   app.get('/games/:gameId/funnels/:funnelName', read, async (req) => {
     const { gameId, funnelName } = FunnelParams.parse(req.params);
-    const { range, tz, cf1, cf2, cf3, interval } = DashboardQuery.parse(req.query);
+    const q = DashboardQuery.parse(req.query);
+    const { range, tz, cf1, cf2, cf3, interval } = q;
+    const platform = q.noPlatform ? null : q.platform;
+    const subplatform = q.noSubplatform ? null : q.subplatform;
     try {
-      return ok(await repo.dashboard(gameId, funnelName, range as Range, tz, { cf1, cf2, cf3 }, interval), req.id);
+      return ok(await repo.dashboard(gameId, funnelName, range as Range, tz, { cf1, cf2, cf3, platform, subplatform }, interval), req.id);
     } catch (err) {
       // 22023 = invalid_parameter_value, which is what Postgres raises for an unknown time zone.
       // Without this it would surface as a 500 for what is really a bad query param.
