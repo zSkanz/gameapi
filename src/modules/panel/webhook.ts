@@ -93,7 +93,7 @@ export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [We
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
   Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'Discord bot': 'config', 'API keys': 'keys', Access: 'access', Project: 'access',
-  Config: 'config', Funnels: 'funnels', Roblox: 'roblox', 'Webhook relay': 'game',
+  Config: 'config', Funnels: 'funnels', Roblox: 'roblox', 'Webhook relay': 'game', Status: 'game',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
 
@@ -434,6 +434,16 @@ export function describeAction(ctx: ActionContext): Described | null {
   }
   if (r.endsWith('/images/:code') && m === 'DELETE') {
     return D({ emoji: '🗑️', title: 'Image deleted', category: 'Images', tab: 'images', colour: COLOUR.danger, text: `deleted the image ${code(ctx.params.code)}; the code no longer works in game`, fields: [f('Code', code(ctx.params.code))] });
+  }
+
+  // ---- feature switches ----
+  if (r.endsWith('/status/:feature') && m === 'PUT') {
+    const on = b.enabled === true;
+    return D({
+      emoji: on ? '🟢' : '🔴', title: on ? 'Feature turned on' : 'Feature turned off', category: 'Status', tab: 'status', colour: on ? COLOUR.create : COLOUR.danger,
+      text: `turned ${on ? 'on' : 'off'} ${code(ctx.params.feature)} for the game servers`,
+      fields: [f('Feature', code(ctx.params.feature)), ...(!on && b.reason ? [f('Reason', line(b.reason), false)] : [])],
+    });
   }
 
   // ---- webhook relay ----

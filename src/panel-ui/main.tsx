@@ -13,6 +13,7 @@ import { SerialTab } from './pages/SerialTab';
 import { KeysTab } from './pages/KeysTab';
 import { WebhookTab } from './pages/WebhookTab';
 import { RelayTab } from './pages/RelayTab';
+import { StatusTab } from './pages/StatusTab';
 import { RobloxTab } from './pages/RobloxTab';
 import { ClientTab } from './pages/ClientTab';
 import { FunnelTab } from './pages/FunnelTab';
@@ -111,6 +112,7 @@ function App() {
             <Route path="keys" element={<KeysTab />} />
             <Route path="webhook" element={<WebhookTab />} />
             <Route path="relay" element={<RelayTab />} />
+            <Route path="status" element={<StatusTab />} />
             <Route path="config" element={<ConfigTab />} />
             <Route path="groups" element={<GroupsTab />} />
             <Route path="rap" element={<RapTab />} />

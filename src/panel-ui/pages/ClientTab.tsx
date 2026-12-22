@@ -40,6 +40,17 @@ local api = GameApi.new({
 
 return api`;
 
+  const status = `-- Once, when the server starts: is the API up, and which parts of it? Checks now,
+-- then every 60 seconds. If the API does not answer, every feature reads as unavailable.
+local status = api:watchStatus()
+
+-- Runs right away, and again each time the feature goes or comes back.
+status:Observe("stock", function(available, reason)
+\tshopEnabled = available
+end)
+
+print(status.Online, status:IsAvailable("rap"))`;
+
   const stock = `-- Limited stock. Seed it once at server start, then spend it.
 api:getOrCreate("excalibur", 1000) -- creates at 1000 if missing; no-op if it exists
 
@@ -101,12 +112,17 @@ end`;
         code={setup}
       />
       <Example
-        title="2. Stock"
+        title="2. Know what works"
+        note="Disable a part of the game while the API, or just that feature, is down or turned off in the Status tab."
+        code={status}
+      />
+      <Example
+        title="3. Stock"
         note="Mutations carry an idempotency key generated once per logical action and reused across retries — that is what makes a dropped response safe."
         code={stock}
       />
       <Example
-        title="3. Funnels"
+        title="4. Funnels"
         note="These do not send immediately. They queue, and flush at 100 events or 20 seconds, plus once more when the server shuts down."
         code={funnel}
       />

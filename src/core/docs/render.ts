@@ -171,6 +171,7 @@ const GROUP_INTRO: Record<string, string> = {
   'API keys': 'Keys for game servers, scoped to one project and an explicit permission list.',
   Users: 'Platform administration of people (global permissions).',
   Audit: 'Who did what, newest first.',
+  Status: 'What works right now, feature by feature, for a game server to read when it starts and every minute.',
   System: 'Health and readiness probes.',
 };
 

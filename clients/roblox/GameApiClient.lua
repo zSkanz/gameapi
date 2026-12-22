@@ -12,6 +12,11 @@
 --       apiKey = HttpService:GetSecret("gameapi_key"), -- Secrets Store, never hard-coded
 --       gameId = "sword-sim",
 --   })
+--
+--   -- is the API working? Checked now and then every minute, feature by feature
+--   const status = api:watchStatus()
+--   status:Observe("stock", function(available, reason) shopEnabled = available end)
+--
 --   api:getOrCreate("excalibur", 1000)
 --   const result = api:decrease("excalibur", 1)
 --   if result.decremented == 1 then --[[ grant the item ]] end
@@ -59,6 +64,7 @@ export type Config = {
 	maxAttempts: number?, -- default 5
 	baseDelay: number?, -- seconds, default 0.25 (exponential backoff with jitter)
 	configPollSeconds: number?, -- how often live configs are checked; default 15, min 5
+	statusPollSeconds: number?, -- how often watchStatus checks the API; default 60, min 15
 }
 
 export type ApiError = {
@@ -146,6 +152,11 @@ export type RelayMessage = {
 }
 export type RelayOptions = { threadId: string? }
 
+-- API status. on = working, off = turned off in the panel, down = failing (or the API is unreachable).
+export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "config" | "roblox" | "relay"
+export type FeatureStatus = { state: "on" | "off" | "down", reason: string? }
+export type ApiStatus = { status: "ok" | "partial" | "down", features: { [string]: FeatureStatus }, checkedAt: string }
+
 -- Funnels. Roblox reads only these three custom fields and ignores anything else; so do we.
 export type CustomFields = { CustomField01: string?, CustomField02: string?, CustomField03: string? }
 -- A player, or a raw UserId. Both accepted everywhere a player is taken.
@@ -177,6 +188,10 @@ const FUNNEL_FLUSH_SIZE = 100 -- the server's per-request batch cap
 const FUNNEL_FLUSH_SECONDS = 20
 const CONFIG_POLL_SECONDS = 15 -- a changed config reaches a server within this, plus the publish
 const CONFIG_POLL_MIN_SECONDS = 5
+const STATUS_POLL_SECONDS = 60
+const STATUS_POLL_MIN_SECONDS = 15
+const STATUS_RECHECK_SECONDS = 5 -- one failed check is asked again this soon before anything is turned off
+const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "config", "roblox", "relay" }) :: any
 
 -- Server-side conditions worth retrying (with the SAME idempotency key).
 const RETRIABLE_CODES = table.freeze({
@@ -201,6 +216,8 @@ export type GameApi = typeof(setmetatable(
 		_maxAttempts: number,
 		_baseDelay: number,
 		_configPollSeconds: number,
+		_statusPollSeconds: number,
+		_statusWatch: any, -- the StatusWatch the whole server shares; nil until first requested
 		_funnelQueue: { [string]: FunnelBucket },
 		_lastStepAt: { [string]: number },
 		_config: ConfigState,
@@ -321,6 +338,90 @@ function ConfigSnapshot._markOutdated(self: ConfigSnapshot)
 	self._updateEvent:Fire()
 end
 
+-- ── Status watch ───────────────────────────────────────────────────────────────
+-- What works right now, kept up to date by one background check per server. See watchStatus.
+
+const StatusWatch = {}
+StatusWatch.__index = StatusWatch
+
+type StatusWatchFields = {
+	Online: boolean, -- the API answers and accepts this server's key
+	Changed: RBXScriptSignal, -- (feature, available, reason) each time a feature goes or comes back
+	_features: { [string]: FeatureStatus },
+	_event: BindableEvent,
+	_ready: boolean, -- the first check finished
+	_failures: number, -- consecutive checks with no usable answer
+	_warnedOld: boolean,
+}
+
+export type StatusWatch = typeof(setmetatable({} :: StatusWatchFields, StatusWatch))
+
+const function newStatusWatch(): StatusWatch
+	const event = Instance.new("BindableEvent")
+	const watch: StatusWatch = setmetatable({
+		Online = false,
+		Changed = event.Event,
+		_features = {},
+		_event = event,
+		_ready = false,
+		_failures = 0,
+		_warnedOld = false,
+	}, StatusWatch)
+	return watch
+end
+
+const function assertFeature(feature: string)
+	assert(table.find(FEATURES :: { string }, feature), `GameApi: unknown feature "{feature}" (use one of {table.concat(FEATURES :: { string }, ", ")})`)
+end
+
+-- { state = "on" | "off" | "down", reason }
+function StatusWatch.Get(self: StatusWatch, feature: FeatureName): FeatureStatus
+	assertFeature(feature)
+	return self._features[feature] or { state = "down", reason = "Not reported by the API." }
+end
+
+function StatusWatch.IsAvailable(self: StatusWatch, feature: FeatureName): boolean
+	return self:Get(feature).state == "on"
+end
+
+-- Calls back at once with the current state, and again whenever it changes. The one call most
+-- games need: enable or disable that part of the game inside it.
+function StatusWatch.Observe(self: StatusWatch, feature: FeatureName, callback: (available: boolean, reason: string?) -> ()): RBXScriptConnection
+	assertFeature(feature)
+	const connection = self._event.Event:Connect(function(changed: string, available: boolean, reason: string?)
+		if changed == feature then
+			callback(available, reason)
+		end
+	end)
+	const now = self:Get(feature)
+	task.spawn(callback, now.state == "on", now.reason)
+	return connection
+end
+
+-- Everything is updated before the first signal fires, so a handler never sees half a change.
+function StatusWatch._apply(self: StatusWatch, online: boolean, features: { [string]: FeatureStatus })
+	const before = {}
+	for _, feature in FEATURES do
+		before[feature] = self:IsAvailable(feature)
+	end
+	self.Online = online
+	self._features = features
+	for _, feature in FEATURES do
+		const now = self:Get(feature)
+		if before[feature] ~= (now.state == "on") then
+			self._event:Fire(feature, now.state == "on", now.reason)
+		end
+	end
+end
+
+function StatusWatch._applyAll(self: StatusWatch, online: boolean, state: "on" | "down", reason: string?)
+	const features: { [string]: FeatureStatus } = {}
+	for _, feature in FEATURES do
+		features[feature] = { state = state, reason = reason }
+	end
+	self:_apply(online, features)
+end
+
 function GameApi.new(config: Config): GameApi
 	assert(config.baseUrl ~= nil and config.baseUrl ~= "", "GameApi: baseUrl is required")
 	assert(config.gameId ~= nil and config.gameId ~= "", "GameApi: gameId is required")
@@ -332,6 +433,8 @@ function GameApi.new(config: Config): GameApi
 		_maxAttempts = config.maxAttempts or 5,
 		_baseDelay = config.baseDelay or 0.25,
 		_configPollSeconds = math.max(CONFIG_POLL_MIN_SECONDS, config.configPollSeconds or CONFIG_POLL_SECONDS),
+		_statusPollSeconds = math.max(STATUS_POLL_MIN_SECONDS, config.statusPollSeconds or STATUS_POLL_SECONDS),
+		_statusWatch = nil :: any,
 		_funnelQueue = {},
 		-- Last step time per (funnel, player, session), so msSincePrev measures the PLAYER
 		-- rather than the flush interval.
@@ -448,6 +551,92 @@ end
 
 const function encodeKey(key: string): string
 	return HttpService:UrlEncode(key)
+end
+
+-- ── Status ─────────────────────────────────────────────────────────────────────
+
+-- One reading of what works. Raises when the API does not answer: most games want watchStatus.
+function GameApi.getStatus(self: GameApi, attempts: number?): ApiStatus
+	return self:_request("GET", "/status", nil, nil, attempts)
+end
+
+-- One check. Returns the seconds to wait before the next one.
+function GameApi._checkStatus(self: GameApi, watch: StatusWatch): number
+	const first = not watch._ready
+	-- At startup a few quick attempts; afterwards the loop itself is the retry.
+	const ok, result = pcall(self.getStatus, self, if first then 3 else 1)
+	if ok then
+		watch._failures = 0
+		watch:_apply(true, result.features)
+		return self._statusPollSeconds
+	end
+
+	const err: any = if type(result) == "table" then result else { code = "UNKNOWN", message = tostring(result), status = 0 }
+	if err.status == 404 and err.code == "NOT_FOUND" then
+		-- An API older than this package has no status route. It answered, so it is up.
+		watch._failures = 0
+		if not watch._warnedOld then
+			watch._warnedOld = true
+			warn("[GameApi] this API has no /status route yet (update the server); assuming everything works")
+		end
+		watch:_applyAll(true, "on")
+		return self._statusPollSeconds
+	end
+	if err.status == 429 then
+		-- Too many requests says nothing about what works: keep what is known.
+		watch._failures = 0
+		if first then
+			watch:_applyAll(true, "on")
+		end
+		return self._statusPollSeconds
+	end
+
+	watch._failures += 1
+	-- A refusal (revoked key, disabled game) is an answer. Silence may be a blip, so it is
+	-- asked again before the game turns anything off.
+	const refused = err.status >= 400 and err.status < 500
+	if not refused and not first and watch._failures == 1 then
+		return STATUS_RECHECK_SECONDS
+	end
+	if first or watch.Online then
+		warn(`[GameApi] the API is not available ({err.code}: {err.message}); checking every {self._statusPollSeconds} seconds`)
+	end
+	watch:_applyAll(false, "down", if refused then err.message else "The API is not responding.")
+	return self._statusPollSeconds
+end
+
+-- Watch what works, feature by feature: checked now and then every statusPollSeconds (60).
+-- Yields for the first check and never raises: if the API is unreachable, everything reads as
+-- "down" until it answers again. Every call returns the SAME watch, with one check per server.
+--
+--   const status = api:watchStatus()
+--   status:Observe("rap", function(available, reason)
+--       tradingEnabled = available -- runs now, and again each time RAP goes or comes back
+--   end)
+--   if status:IsAvailable("stock") then --[[ open the shop ]] end
+--   status.Changed:Connect(function(feature, available, reason) print(feature, available, reason) end)
+function GameApi.watchStatus(self: GameApi): StatusWatch
+	const existing: StatusWatch? = self._statusWatch
+	if existing then
+		while not existing._ready do
+			task.wait()
+		end
+		return existing
+	end
+
+	const watch = newStatusWatch()
+	self._statusWatch = watch
+	const firstDelay = self:_checkStatus(watch)
+	watch._ready = true
+	task.spawn(function()
+		local delay = firstDelay
+		while true do
+			-- Jitter, so servers started together do not ask in lockstep.
+			task.wait(delay * (0.9 + math.random() * 0.2))
+			delay = self:_checkStatus(watch)
+		end
+	end)
+	return watch
 end
 
 -- ── Stock ──────────────────────────────────────────────────────────────────────

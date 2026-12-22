@@ -67,6 +67,7 @@ describe('the Luau client and the server agree', () => {
 
   it('every game-facing endpoint has a client method', () => {
     const required: [string, string, string][] = [
+      ['status', 'GET', '/games/x/status'],
       ['stock get-or-create', 'POST', '/games/x/stock/x/get'],
       ['stock decrease', 'POST', '/games/x/stock/x/decrease'],
       ['stock adjust', 'POST', '/games/x/stock/x/adjust'],

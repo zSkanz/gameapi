@@ -255,6 +255,11 @@ export const api = {
   revokeKey: (gameId: string, keyId: string) =>
     request<{ keyId: string; label: string; revokedAt: string; effectiveWithinSeconds: number }>('POST', `${game(gameId)}/keys/${encodeURIComponent(keyId)}/revoke`),
 
+  // ---- status ----
+  gameStatus: (gameId: string, signal?: AbortSignal) => request<GameStatus>('GET', `${game(gameId)}/status`, sig(signal)),
+  setFeature: (gameId: string, feature: GameFeature, body: { enabled: boolean; reason?: string | null }) =>
+    request<{ feature: GameFeature; enabled: boolean }>('PUT', `${game(gameId)}/status/${feature}`, { body }),
+
   // ---- webhook relay ----
   relayTargets: (gameId: string, signal?: AbortSignal) => request<{ items: RelayTarget[] }>('GET', `${game(gameId)}/relay/targets`, sig(signal)),
   putRelayTarget: (gameId: string, name: string, body: RelayTargetInput) =>
@@ -1205,6 +1210,15 @@ export interface WebhookRoute {
   lastOkAt: string | null;
   lastAttemptAt: string | null;
   updatedAt: string;
+}
+
+export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'config' | 'roblox' | 'relay';
+/** on: working. off: turned off by a person. down: failing on its own. */
+export type FeatureState = 'on' | 'off' | 'down';
+export interface GameStatus {
+  status: 'ok' | 'partial' | 'down';
+  features: Record<GameFeature, { state: FeatureState; reason: string | null; disabledBy: string | null; disabledAt: string | null }>;
+  checkedAt: string;
 }
 
 export type RelayStatus = 'pending' | 'sent' | 'failed';

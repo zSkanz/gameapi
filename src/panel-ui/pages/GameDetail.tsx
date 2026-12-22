@@ -86,6 +86,7 @@ export function GameDetail() {
         {g.can.stock ? <Tab to="stock" label="Stock" count={g.stockKeys} /> : null}
         {g.can.serial ? <Tab to="serial" label="Serials" count={g.serialKeys} /> : null}
         {g.can.keys ? <Tab to="keys" label="API keys" count={g.activeKeys} /> : null}
+        <Tab to="status" label="Status" />
         {g.can.groups ? <Tab to="groups" label="Groups" /> : null}
         {g.can.rap ? <Tab to="rap" label="RAP" /> : null}
         {g.can.images ? <Tab to="images" label="Images" /> : null}

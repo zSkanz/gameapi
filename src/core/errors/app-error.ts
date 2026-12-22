@@ -59,6 +59,9 @@ export const Errors = {
       details: { gameId },
     }),
   gameDisabled: (gameId: string) => new AppError('GAME_DISABLED', 403, 'This game is disabled.', { details: { gameId } }),
+  /** 403, not 503: retrying does not help, and clients retry a 503. */
+  featureDisabled: (feature: string, reason: string | null) =>
+    new AppError('FEATURE_DISABLED', 403, `${feature} is turned off for this game${reason ? `: ${reason}` : '.'}`, { details: { feature, reason } }),
   quotaExceeded: (gameId: string, limit: number) =>
     new AppError('QUOTA_EXCEEDED', 409, `This game reached its limit of ${limit} keys.`, { details: { gameId, limit } }),
 

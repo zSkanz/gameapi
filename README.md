@@ -85,6 +85,8 @@ All under `/v1/games/{gameId}/…`. Mutations need an `Idempotency-Key`
 
 | Method & path | Purpose |
 |---|---|
+| `GET status` | What works right now, feature by feature (on, off, down) |
+| `PUT status/{feature}` | Turn a feature off or on for the game servers (`games:manage`) |
 | `POST stock/{key}/get` | Read; with `expectedStock`, get-or-create (seeds `stock` and `max`) |
 | `POST stock/{key}/decrease` | Subtract `amount`, clamped at 0 |
 | `POST stock/{key}/adjust` | Signed `delta`, clamped at 0 and at the record's `max` |
@@ -134,6 +136,13 @@ and non-Discord targets are signed (`X-GameApi-Signature: sha256=HMAC(secret, "<
 Up to 1,000 messages can wait per game; delivered and failed ones are kept 24 hours. The key
 needs `relay:send` (unticked by default on new keys).
 
+**Status.** `GET status` reports each feature (stock, serial, groups, rap, images, scripts,
+funnel, config, roblox, relay) as `on`, `off` (a person turned it off in the panel's **Status**
+tab, with an optional reason) or `down` (its check is failing). Any key of the game can read it,
+and it has its own rate-limit bucket. While a feature is off, its game routes answer
+`403 FEATURE_DISABLED`; the panel can still change its data. If the API is unreachable there is
+no answer at all, which the Roblox client's `watchStatus` reports as everything down.
+
 Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and
 429/503 send `Retry-After`.
 
@@ -156,6 +165,11 @@ const api = GameApi.new({
 	apiKey = game:GetService("HttpService"):GetSecret("gameapi_key"),
 	gameId = "sword-sim",
 })
+
+-- Checks the API now and then every 60 s; runs now and on every change
+const status = api:watchStatus()
+status:Observe("stock", function(available, reason) shopEnabled = available end)
+
 api:getOrCreate("excalibur", 1000)
 const ok, result = pcall(api.decrease, api, "excalibur", 1)
 
@@ -187,7 +201,7 @@ call the same routes as the API (`/v1/panel/admin/*` is `/v1/*` behind the panel
 the same permission checks apply.
 
 Inside a game, each tab and button follows the person's role in the game's project (stock,
-serials, API keys, groups, RAP, funnels, configs, Discord log, webhook relay, Roblox link). Keys minted in the panel are
+serials, API keys, groups, RAP, funnels, configs, status, Discord log, webhook relay, Roblox link). Keys minted in the panel are
 pinned to that one game. Stock keys, serials, funnels and games are soft-deleted first and
 can be restored; purging (irreversible) needs full control of the project.
 

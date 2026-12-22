@@ -3,6 +3,7 @@ import { can, canSeeProject } from '../auth/principal';
 import { Errors } from '../errors/app-error';
 import { IDEMPOTENCY_KEY_REGEX, GAME_ID_REGEX } from '../constants';
 import { withTx } from '../db/tx';
+import { featureOfRoute } from '../games/features';
 import { GameRegistry, type GameInfo } from '../games/registry';
 
 type PreHandler = (req: FastifyRequest) => Promise<void>;
@@ -40,7 +41,7 @@ export interface GameGuardOptions {
 
 /**
  * preHandler for `/v1/games/:gameId/...` routes: resolves the game (req.game), rejects
- * disabled games/projects, and checks `perm` in the game's project. `perm` may depend on the
+ * disabled games/projects and features turned off in the panel, and checks `perm` in the game's project. `perm` may depend on the
  * request (preHandlers run after the body is parsed).
  */
 export function requireGame(perm: string | null | ((req: FastifyRequest) => string), opts: GameGuardOptions = {}): PreHandler {
@@ -64,6 +65,8 @@ export function requireGame(perm: string | null | ((req: FastifyRequest) => stri
     if (needed !== null && !can(p, needed, game.projectId)) throw Errors.forbidden();
     if (game.projectStatus !== 'active') throw Errors.projectDisabled(game.projectId);
     if (game.status !== 'active') throw Errors.gameDisabled(gameId);
+    const feature = featureOfRoute(req.routeOptions.url);
+    if (feature && feature in game.disabledFeatures) throw Errors.featureDisabled(feature, game.disabledFeatures[feature] ?? null);
     req.game = game;
   };
 }

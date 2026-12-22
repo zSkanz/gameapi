@@ -27,6 +27,7 @@ import { funnelModule } from './modules/funnel';
 import { robloxModule } from './modules/roblox';
 import { configModule } from './modules/config';
 import { relayModule } from './modules/relay';
+import { statusModule } from './modules/status';
 import { panelPlugin } from './modules/panel';
 
 /** Every resource module. Add a new module here (its folder is otherwise self-contained). */
@@ -42,6 +43,7 @@ const MODULES: ResourceModule[] = [
   robloxModule,
   configModule,
   relayModule,
+  statusModule,
 ];
 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {

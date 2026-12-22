@@ -132,6 +132,7 @@ A single hot key is bounded by row-lock throughput (one statement at a time per 
 | Failure | Behaviour |
 |---|---|
 | Postgres down | Mutations 503 + `Retry-After`; `/ready` fails, Caddy drains the replica |
+| One feature broken, or turned off in the panel | `GET /v1/games/{id}/status` reports it `down` / `off`; game servers using `watchStatus` see it within about a minute |
 | Redis down | Rate limits off (logged), reads from Postgres, everything else works |
 | Client timeout after commit | Retry with the same Idempotency-Key replays the result |
 | Replica crash | Caddy health check removes it; cluster primary restarts workers |
