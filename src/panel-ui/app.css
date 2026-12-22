@@ -1185,12 +1185,13 @@ dialog::backdrop {
 }
 
 /* ---- tabs ---- */
+/* Wraps onto more lines rather than scrolling: a game has more tabs than fit in one line, and a
+   strip that scrolls sideways hid the last ones with no sign that they existed. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-1);
   border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .tab {
@@ -1213,9 +1214,7 @@ dialog::backdrop {
   color: var(--fg);
   font-weight: 600;
 }
-/* Drawn inside the tab rather than as a border, so the bar can be inset and rounded. bottom:0,
-   not -1px: the strip scrolls horizontally on narrow screens, and overflow clips anything
-   hanging past it. */
+/* Drawn inside the tab rather than as a border, so the bar can be inset and rounded. */
 .tab.active::after {
   content: '';
   position: absolute;
