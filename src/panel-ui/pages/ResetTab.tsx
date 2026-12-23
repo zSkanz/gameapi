@@ -14,6 +14,7 @@ const ITEM: Record<ResetItem, { label: string; about: string }> = {
   stock: { label: 'Stock', about: 'Stock keys and their history. A serial linked to a stock waits until that stock exists again' },
   serial: { label: 'Serials', about: 'Serials and the numbers already handed out. New ones start over' },
   funnels: { label: 'Funnels', about: 'Funnels and every event in them' },
+  events: { label: 'Events', about: 'Trades, drops and every other logged event. How long each type is kept stays' },
   images: { label: 'Images', about: 'Image codes. The image rules stay' },
   scriptData: { label: 'Script data', about: 'What scripts saved in their storage. The scripts stay' },
   config: { label: 'Config', about: 'Every config value, the draft and the versions. Live servers get an empty config' },

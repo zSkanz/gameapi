@@ -81,6 +81,7 @@ describe('the Luau client and the server agree', () => {
       ['serial list', 'GET', '/games/x/serial'],
       ['funnel log', 'POST', '/games/x/funnel/log'],
       ['funnel list', 'GET', '/games/x/funnel'],
+      ['event log', 'POST', '/games/x/events/log'],
       ['config values', 'GET', '/games/x/config'],
       ['roblox universes', 'GET', '/games/x/roblox/universes'],
       ['roblox place universe', 'GET', '/games/x/roblox/places/x/universe'],

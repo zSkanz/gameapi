@@ -12,6 +12,7 @@ import {
   KeyRound,
   MessageSquare,
   Package,
+  ScrollText,
   Send,
   SlidersHorizontal,
   TrendingUp,
@@ -53,6 +54,7 @@ export function gameSections(g: Game): GameSectionGroup[] {
     {
       label: 'Players',
       items: [
+        can.events && { to: 'events', label: 'Events', icon: <ScrollText size={size} /> },
         can.groups && { to: 'groups', label: 'Groups', icon: <UsersRound size={size} /> },
         can.images && { to: 'images', label: 'Images', icon: <Image size={size} /> },
         can.funnel && { to: 'funnels', label: 'Funnels', icon: <Filter size={size} />, count: g.funnels },

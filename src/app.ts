@@ -24,6 +24,7 @@ import { imagesModule } from './modules/images';
 import { scriptsModule } from './modules/scripts';
 import { discordModule, discordInteractionsPlugin, discordRepo } from './modules/discord';
 import { funnelModule } from './modules/funnel';
+import { eventsModule } from './modules/events';
 import { robloxModule } from './modules/roblox';
 import { configModule } from './modules/config';
 import { relayModule } from './modules/relay';
@@ -40,6 +41,7 @@ const MODULES: ResourceModule[] = [
   scriptsModule,
   discordModule,
   funnelModule,
+  eventsModule,
   robloxModule,
   configModule,
   relayModule,

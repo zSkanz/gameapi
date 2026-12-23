@@ -18,6 +18,7 @@ import { StatusTab } from './pages/StatusTab';
 import { ResetTab } from './pages/ResetTab';
 import { RobloxTab } from './pages/RobloxTab';
 import { ClientTab } from './pages/ClientTab';
+import { EventsTab } from './pages/EventsTab';
 import { FunnelTab } from './pages/FunnelTab';
 import { FunnelDetail } from './pages/FunnelDetail';
 import { Accounts } from './pages/Accounts';
@@ -115,6 +116,7 @@ function App() {
             <Route path="webhook" element={<WebhookTab />} />
             <Route path="relay" element={<RelayTab />} />
             <Route path="status" element={<StatusTab />} />
+            <Route path="events" element={<EventsTab />} />
             <Route path="config" element={<ConfigTab />} />
             <Route path="groups" element={<GroupsTab />} />
             <Route path="rap" element={<RapTab />} />

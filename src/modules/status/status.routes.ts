@@ -27,6 +27,7 @@ const EXAMPLE = {
     images: { state: 'on', reason: null },
     scripts: { state: 'on', reason: null },
     funnel: { state: 'on', reason: null },
+    events: { state: 'on', reason: null },
     config: { state: 'on', reason: null },
     roblox: { state: 'down', reason: 'Not responding.' },
     relay: { state: 'on', reason: null },

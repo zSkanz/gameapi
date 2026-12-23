@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import { call, DB_URL, idem, ROOT_KEY, setup } from './helpers';
 
-const ITEMS = ['groups', 'rap', 'sales', 'stock', 'serial', 'funnels', 'images', 'scriptData', 'config'] as const;
+const ITEMS = ['groups', 'rap', 'sales', 'stock', 'serial', 'funnels', 'events', 'images', 'scriptData', 'config'] as const;
 type Item = (typeof ITEMS)[number];
 
 /** Which tables each kind owns. rap_item is shared by rap and sales, so it is checked apart. */
@@ -13,11 +13,12 @@ const TABLES: Record<Item, string[]> = {
   stock: ['stock', 'stock_ledger'],
   serial: ['serial', 'serial_ledger'],
   funnels: ['funnel', 'funnel_step', 'funnel_event', 'funnel_run'],
+  events: ['game_event'],
   images: ['image_code', 'image_upload_day'],
   scriptData: ['game_script_kv'],
   config: ['game_config_revision'],
 };
-const KEPT = ['api_key', 'game_script', 'game_webhook', 'image_settings', 'relay_target'];
+const KEPT = ['api_key', 'game_script', 'game_webhook', 'image_settings', 'relay_target', 'game_event_type'];
 
 describe.skipIf(!DB_URL)('reset of a game’s data', () => {
   let app: FastifyInstance;
@@ -88,6 +89,7 @@ describe.skipIf(!DB_URL)('reset of a game’s data', () => {
     await app.pg.query(`INSERT INTO serial (game_id, serial_key, start_num, next_num, stock_key) VALUES ($1, 'sword', 1, 1, 'sword')`, [game]);
     await good(call(app, 'POST', `${G}/serial/sword/issue`, { ...root, idem: idem() }));
     await good(call(app, 'POST', `${G}/funnel/log`, { ...root, body: { kind: 'custom', funnelName: 'Shop', steps: ['Open', 'Buy'], events: [{ playerId: 1, step: 1 }, { playerId: 1, step: 2, msSincePrev: 5 }] } }));
+    await good(call(app, 'POST', `${G}/events/log`, { ...root, body: { events: [{ type: 'trade', players: [{ id: 1, name: 'Ana', items: ['sword'] }, 2], data: { a: null } }] } }));
     await app.pg.query(
       `INSERT INTO image_code (game_id, code, width, height, content_hash, rgba_zstd, preview_png) SELECT $1, 'AAA' || i, 1, 1, i::text, '\\x00ff10', '\\x89' FROM generate_series(10, 34) i`,
       [game],
@@ -123,7 +125,7 @@ describe.skipIf(!DB_URL)('reset of a game’s data', () => {
     const r = await panel('GET', `/games/${game}/reset`, owner);
     expect(r.body.data.gameName).toBe('My Game');
     const by = Object.fromEntries(r.body.data.items.map((i: any) => [i.item, i.count]));
-    expect(by).toEqual({ groups: 2, rap: 2, sales: 2, stock: 1, serial: 1, funnels: 1, images: 25, scriptData: 2, config: 1 });
+    expect(by).toEqual({ groups: 2, rap: 2, sales: 2, stock: 1, serial: 1, funnels: 1, events: 1, images: 25, scriptData: 2, config: 1 });
   });
 
   it.each(ITEMS)('erases only %s, and restoring puts back exactly what was there', async (item) => {

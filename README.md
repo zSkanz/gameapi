@@ -3,7 +3,8 @@
 HTTP API for Roblox game servers and the people who run them. Many game servers call it at
 once; every mutation is atomic and exactly-once. Modules: **Limited Stock**, **Serial
 numbers**, **Groups** (guilds, clans, parties), **RAP** (recent average price of items),
-**Funnels** (onboarding/conversion analytics), **Live configs** (values changed without a
+**Funnels** (onboarding/conversion analytics), **Events** (a searchable log of trades, drops
+and anything else), **Live configs** (values changed without a
 republish) and **Roblox data** (public stats, users, groups, badges, passes). Access is
 organised in **projects** (each groups games, people and API keys) with **roles per project**
 and **global roles**, and there is a web **admin panel** at `/panel`.
@@ -116,6 +117,7 @@ only act on members and roles ranked below you, and only grant permissions you h
 `actorId` the game server acts with full power.
 
 | `POST funnel/log` · `GET funnel` · `GET funnel/{name}` | Batched funnel steps (mirrors AnalyticsService), funnel list and conversion |
+| `POST events/log` · `GET events` · `GET events/types` | Batched game events (trades, drops…), search, types and how long each is kept |
 | `GET config?knownVersion=N` | Live config values; with `&delta=1` only the keys that changed, large downloads in parts (`cursor`) |
 | `GET roblox/universes` · `roblox/users` · `roblox/groups/{id}` · … | Public Roblox data a game server cannot fetch itself (cached) |
 | `POST relay/{target}` · `POST relay/discord/{id}/{token}` | Webhook relay: queue a Discord (or any webhook) message, delivered from the API |
@@ -137,7 +139,7 @@ Up to 1,000 messages can wait per game; delivered and failed ones are kept 24 ho
 needs `relay:send` (unticked by default on new keys).
 
 **Status.** `GET status` reports each feature (stock, serial, groups, rap, images, scripts,
-funnel, config, roblox, relay) as `on`, `off` (a person turned it off in the panel's **Status**
+funnel, events, config, roblox, relay) as `on`, `off` (a person turned it off in the panel's **Status**
 tab, with an optional reason) or `down` (its check is failing). Any key of the game can read it,
 and it has its own rate-limit bucket. While a feature is off, its game routes answer
 `403 FEATURE_DISABLED`; the panel can still change its data. If the API is unreachable there is
@@ -150,8 +152,17 @@ name creates its category, names that differ only in case are the same one, and 
 the first platform it reported, so the categories add up to the total. The panel shows a funnel in
 total or for one category. Runs without a platform appear as "Not informed".
 
+**Events.** A log of what happened in the game: `api:logTrade(playerA, itemsFromA, playerB, itemsFromB)`
+or `api:logEvent(type, { players, items, message, data })`. The first event of a type creates it (up
+to 100 per game). The panel's **Events** tab, and `GET events`, filter by type, player, item (on any
+side of a trade), date and free text. Each type is kept 90 days unless changed in the panel, 0 being
+forever; older events are deleted hourly. Every event carries its own id, so a retried batch is
+stored once, and a bad event is reported in `rejected` without losing the others. While the API does
+not answer, the Roblox client holds up to 2,000 events per server. The key needs `events:write`.
+Substring search uses the `pg_trgm` extension, which the migration creates.
+
 **Reset data (panel only).** The game's **Reset data** tab erases what you tick, e.g. before a
-launch: groups, RAP, sales, stock, serials, funnels, images, script data, config. Only a project
+launch: groups, RAP, sales, stock, serials, funnels, events, images, script data, config. Only a project
 owner can, by typing the game name, and no API key ever reaches it. Every erased row goes to a
 backup in the same statement (`game_reset_row`), restorable from the tab for 30 days; a restore
 replaces the current data, which is backed up first. Keys, scripts, webhooks, bots, people and

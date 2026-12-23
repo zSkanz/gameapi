@@ -1902,6 +1902,60 @@ dialog::backdrop {
    The range picker. Deliberately NOT .tab: it sits directly under the route tab bar, and two
    underline-style controls stacked read as one confused two-row nav. This one is a pill group,
    so the eye separates "which page" from "which window of time" instantly. */
+/* Events: filters, the two sides of a trade. */
+.event-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--sp-3);
+  align-items: end;
+}
+.event-filters .search {
+  flex: none;
+  width: 100%;
+}
+.event-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--sp-3);
+}
+.event-side {
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  display: grid;
+  gap: var(--sp-2);
+  align-content: start;
+}
+.event-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.event-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.event-link.cell-strong {
+  font-weight: 600;
+}
+.event-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.event-cell {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Funnel detail: platform filter and breakdown. */
 .platform-select {
   width: auto;

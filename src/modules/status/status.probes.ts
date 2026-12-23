@@ -17,6 +17,7 @@ const TABLES: Record<Exclude<GameFeature, 'roblox'>, string> = {
   images: 'image_code',
   scripts: 'game_script',
   funnel: 'funnel',
+  events: 'game_event',
   config: 'game_config',
   relay: 'relay_message',
 };

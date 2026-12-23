@@ -40,6 +40,7 @@ export interface GameCapabilities {
   serialWrite: boolean;
   funnel: boolean;
   funnelWrite: boolean;
+  events: boolean;
   config: boolean;
   configWrite: boolean;
   groups: boolean;
@@ -57,7 +58,7 @@ export interface GameCapabilities {
   audit: boolean;
 }
 
-export type ResetItem = 'groups' | 'rap' | 'sales' | 'stock' | 'serial' | 'funnels' | 'images' | 'scriptData' | 'config';
+export type ResetItem = 'groups' | 'rap' | 'sales' | 'stock' | 'serial' | 'funnels' | 'events' | 'images' | 'scriptData' | 'config';
 
 export interface ResetInfo {
   gameName: string;
@@ -290,6 +291,13 @@ export const api = {
   gameStatus: (gameId: string, signal?: AbortSignal) => request<GameStatus>('GET', `${game(gameId)}/status`, sig(signal)),
   setFeature: (gameId: string, feature: GameFeature, body: { enabled: boolean; reason?: string | null }) =>
     request<{ feature: GameFeature; enabled: boolean }>('PUT', `${game(gameId)}/status/${feature}`, { body }),
+
+  // ---- events ----
+  listEvents: (gameId: string, query: EventQuery, signal?: AbortSignal) =>
+    request<Paged<GameEvent> & { totalCapped: boolean }>('GET', `${game(gameId)}/events`, { query, ...sig(signal) }),
+  eventTypes: (gameId: string, signal?: AbortSignal) => request<{ items: EventTypeRow[] }>('GET', `${game(gameId)}/events/types`, sig(signal)),
+  setEventRetention: (gameId: string, type: string, retentionDays: number) =>
+    request<{ type: string; retentionDays: number }>('PUT', `${game(gameId)}/events/types/${encodeURIComponent(type)}`, { body: { retentionDays } }),
 
   // ---- webhook relay ----
   relayTargets: (gameId: string, signal?: AbortSignal) => request<{ items: RelayTarget[] }>('GET', `${game(gameId)}/relay/targets`, sig(signal)),
@@ -763,6 +771,8 @@ export type Scope =
   | 'scripts:run'
   | 'funnel:read'
   | 'funnel:write'
+  | 'events:read'
+  | 'events:write'
   | 'config:read'
   | 'config:write'
   | 'relay:send';
@@ -987,6 +997,8 @@ export const ALL_SCOPES: Scope[] = [
   'scripts:run',
   'funnel:read',
   'funnel:write',
+  'events:read',
+  'events:write',
   'config:read',
   'config:write',
   'relay:send',
@@ -1021,6 +1033,51 @@ export interface SerialRow {
   issued: number;
   remaining: number | null;
   deletedAt: string | null;
+}
+
+// ---- events ----
+export type EventSort = 'when' | 'type' | 'player' | 'item' | 'units';
+export type EventQuery = {
+  type?: string;
+  player?: string;
+  item?: string;
+  q?: string;
+  /** ISO dates. */
+  from?: string;
+  to?: string;
+  sort: EventSort;
+  order: 'asc' | 'desc';
+  limit: number;
+  offset: number;
+};
+export interface EventItem {
+  item: string;
+  name?: string;
+  serial?: number | string;
+  quantity?: number;
+  /** Whatever else the game sent about it. */
+  [extra: string]: unknown;
+}
+export interface GameEvent {
+  eventId: string;
+  type: string;
+  at: string;
+  message: string | null;
+  /** In a trade, a player's items are what they gave. */
+  players: { id: string; name?: string; items: EventItem[] }[];
+  items: EventItem[];
+  itemCount: number;
+  data: unknown;
+  serverId: string | null;
+}
+export interface EventTypeRow {
+  type: string;
+  events: number;
+  /** The count stopped at its limit: "or more". */
+  capped: boolean;
+  lastEventAt: string | null;
+  /** 0 = forever. */
+  retentionDays: number;
 }
 
 // ---- funnels ----
@@ -1263,7 +1320,7 @@ export interface WebhookRoute {
   updatedAt: string;
 }
 
-export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'config' | 'roblox' | 'relay';
+export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'events' | 'config' | 'roblox' | 'relay';
 /** on: working. off: turned off by a person. down: failing on its own. */
 export type FeatureState = 'on' | 'off' | 'down';
 export interface GameStatus {

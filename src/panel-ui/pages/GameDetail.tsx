@@ -137,6 +137,6 @@ export interface GameContext {
 /** The game's landing tab: the first one the person's role can open. */
 export function GameIndexRedirect() {
   const { can } = useOutletContext<GameContext>();
-  const to = can.stock ? 'stock' : can.serial ? 'serial' : can.groups ? 'groups' : can.rap ? 'rap' : can.images ? 'images' : can.funnel ? 'funnels' : can.config ? 'config' : 'roblox';
+  const to = can.stock ? 'stock' : can.serial ? 'serial' : can.groups ? 'groups' : can.rap ? 'rap' : can.images ? 'images' : can.funnel ? 'funnels' : can.events ? 'events' : can.config ? 'config' : 'roblox';
   return <Navigate to={to} replace />;
 }

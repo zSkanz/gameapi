@@ -34,6 +34,7 @@ function capabilities(p: Principal, projectId: string) {
     serialWrite: can(p, 'serial:write', projectId),
     funnel: can(p, 'funnel:read', projectId),
     funnelWrite: can(p, 'funnel:write', projectId),
+    events: can(p, 'events:read', projectId),
     config: can(p, 'config:read', projectId),
     configWrite: can(p, 'config:write', projectId),
     groups: can(p, 'groups:read', projectId),

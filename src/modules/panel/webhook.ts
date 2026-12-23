@@ -94,7 +94,7 @@ export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [We
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
   Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'Discord bot': 'config', 'API keys': 'keys', Access: 'access', Project: 'access',
-  Config: 'config', Funnels: 'funnels', Roblox: 'roblox', 'Webhook relay': 'game', Status: 'game',
+  Config: 'config', Funnels: 'funnels', Roblox: 'roblox', 'Webhook relay': 'game', Status: 'game', Events: 'game',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
 
@@ -446,6 +446,13 @@ export function describeAction(ctx: ActionContext): Described | null {
       fields: [f('Feature', code(ctx.params.feature)), ...(!on && b.reason ? [f('Reason', line(b.reason), false)] : [])],
     });
   }
+
+  // ---- events ----
+  if (r.endsWith('/events/types/:type') && m === 'PUT') {
+    const kept = b.retentionDays === 0 ? 'forever' : `${n(b.retentionDays)} days`;
+    return D({ emoji: '🗓️', title: 'Event retention changed', category: 'Events', tab: 'events', colour: COLOUR.edit, text: `keeps **${line(ctx.params.type ?? '?')}** events ${kept}`, fields: [f('Type', line(ctx.params.type ?? '?')), f('Kept for', kept)] });
+  }
+  if (r.endsWith('/events/log')) return null; // the Events tab shows them
 
   // ---- webhook relay ----
   if (r.endsWith('/relay/targets/:target') && m === 'PUT') {

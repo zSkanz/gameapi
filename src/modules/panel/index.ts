@@ -29,6 +29,7 @@ import { scriptsModule } from '../scripts';
 import { discordModule } from '../discord';
 import { relayModule } from '../relay';
 import { statusModule } from '../status';
+import { eventsModule } from '../events';
 import type { RouteOptions } from 'fastify';
 
 /**
@@ -87,8 +88,8 @@ export async function panelPlugin(scope: FastifyInstance): Promise<void> {
     registerUserRoutes(admin, '/admin');
   });
 
-  // Groups, RAP and images: the game-facing modules, mounted at /v1/panel/games/:gameId/{groups,rap,images,scripts,discord-bot,relay,status}.
-  for (const mod of [groupsModule, rapModule, imagesModule, scriptsModule, discordModule, relayModule, statusModule]) {
+  // Groups, RAP and images: the game-facing modules, mounted at /v1/panel/games/:gameId/{groups,rap,images,scripts,discord-bot,relay,status,events}.
+  for (const mod of [groupsModule, rapModule, imagesModule, scriptsModule, discordModule, relayModule, statusModule, eventsModule]) {
     await scope.register(
       async (m) => {
         m.addHook('onRoute', sessionOnly);

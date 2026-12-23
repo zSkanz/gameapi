@@ -111,6 +111,10 @@ lock, each in its own transaction, recorded by relative path + checksum. Editing
 migration aborts startup. `004_statement_timeout` sets a 5 s per-database statement timeout
 (so it also applies through PgBouncer); the migration runner disables it for itself.
 
+`game_event` is append-only too, with a retention per type (`game_event_type.retention_days`). Its
+`search` column holds everything searchable about an event as text, behind one trigram index; the
+`player_refs` / `item_refs` arrays then check that the match is in the right place.
+
 Ledgers (`stock_ledger`, `serial_ledger`, `audit_log`) are append-only and grow without
 bound; add retention or partitioning when they reach tens of millions of rows.
 

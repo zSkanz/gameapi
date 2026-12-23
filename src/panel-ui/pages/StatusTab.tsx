@@ -16,6 +16,7 @@ const FEATURE: Record<GameFeature, { label: string; about: string }> = {
   images: { label: 'Images', about: 'Image codes' },
   scripts: { label: 'Scripts', about: 'Game scripts called by the servers' },
   funnel: { label: 'Funnels', about: 'Funnel analytics' },
+  events: { label: 'Events', about: 'Trades, drops and everything else the game logs' },
   config: { label: 'Config', about: 'Live config values' },
   roblox: { label: 'Roblox data', about: 'Stats, users, groups and badges read from Roblox' },
   relay: { label: 'Webhook relay', about: 'Discord and other webhook messages' },

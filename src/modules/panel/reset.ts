@@ -19,7 +19,7 @@ import type { StockCache } from '../stock/stock.cache';
  * Every delete writes its backup in the SAME statement. Batches exist because statement_timeout
  * is 5 s.
  */
-export const RESET_ITEMS = ['groups', 'rap', 'sales', 'stock', 'serial', 'funnels', 'images', 'scriptData', 'config'] as const;
+export const RESET_ITEMS = ['groups', 'rap', 'sales', 'stock', 'serial', 'funnels', 'events', 'images', 'scriptData', 'config'] as const;
 export type ResetItem = (typeof RESET_ITEMS)[number];
 
 export const RESET_LABEL: Record<ResetItem, string> = {
@@ -29,6 +29,7 @@ export const RESET_LABEL: Record<ResetItem, string> = {
   stock: 'Stock',
   serial: 'Serials',
   funnels: 'Funnels',
+  events: 'Events',
   images: 'Images',
   scriptData: 'Script data',
   config: 'Config',
@@ -81,6 +82,8 @@ const SPECS: Record<ResetItem, ItemSpec> = {
     drains: [time('funnel_event', 'occurred_at'), time('funnel_run', 'started_at')],
     count: `SELECT 1 FROM funnel WHERE game_id = $1 AND deleted_at IS NULL`,
   },
+  // The types stay: how long each is kept is a setting.
+  events: { head: [], drains: [time('game_event', 'occurred_at')], count: `SELECT 1 FROM game_event WHERE game_id = $1` },
   // Pictures are heavy: small batches, each committed on its own.
   images: { head: ['image_upload_day'], drains: [time('image_code', 'created_at', 10)], count: `SELECT 1 FROM image_code WHERE game_id = $1` },
   scriptData: { head: ['game_script_kv'], drains: [], count: `SELECT 1 FROM game_script_kv WHERE game_id = $1` },

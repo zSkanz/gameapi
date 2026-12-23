@@ -3,7 +3,7 @@
  * module's URL segment (/v1/games/:gameId/<feature>), which is how the guard matches a request
  * to its switch.
  */
-export const GAME_FEATURES = ['stock', 'serial', 'groups', 'rap', 'images', 'scripts', 'funnel', 'config', 'roblox', 'relay'] as const;
+export const GAME_FEATURES = ['stock', 'serial', 'groups', 'rap', 'images', 'scripts', 'funnel', 'events', 'config', 'roblox', 'relay'] as const;
 export type GameFeature = (typeof GAME_FEATURES)[number];
 
 const NAMES = new Set<string>(GAME_FEATURES);

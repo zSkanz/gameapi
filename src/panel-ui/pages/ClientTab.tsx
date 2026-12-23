@@ -81,10 +81,23 @@ local function onShopOpened(player: Player)
 \t-- api:logFunnelStep(player, "ShopCheckout", sessionId, 2, "Purchased")
 end`;
 
+  const events = `-- A finished trade: what each side gave. It only records; nothing moves.
+api:logTrade(
+\tplayerA, { { item = "legendary-sword", serial = 43 } },
+\tplayerB, { "golden-crown", "shield" }
+)
+
+-- Anything else worth finding later. A new type creates its own filter in the panel.
+api:logEvent("rare-drop", {
+\tplayers = { player },
+\titems = { "dragon-egg" },
+\tdata = { chance = 0.001, zone = "Volcano" },
+})`;
+
   return (
     <div className="stack">
       <Alert kind="info">
-        One module for everything this API does — stock, serials, funnels, live configs and Roblox data. Put it in{' '}
+        One module for everything this API does — stock, serials, funnels, events, live configs and Roblox data. Put it in{' '}
         <span className="mono">ServerScriptService</span> as a ModuleScript named{' '}
         <span className="mono">GameApiClient</span>.
       </Alert>
@@ -125,6 +138,11 @@ end`;
         title="4. Funnels"
         note="These do not send immediately. They queue, and flush at 100 events or 20 seconds, plus once more when the server shuts down."
         code={funnel}
+      />
+      <Example
+        title="5. Events"
+        note="Trades, rare drops, bans... searched in the Events tab. Queued and sent in batches; if the API is down they wait and are sent later. The key needs events:write."
+        code={events}
       />
     </div>
   );

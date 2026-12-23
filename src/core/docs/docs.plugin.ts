@@ -103,7 +103,7 @@ function generateCurl(method: string, path: string, auth: boolean, requestExampl
 }
 
 /** Display order of the groups in the docs (unknown groups go after, alphabetically). */
-const GROUP_ORDER = ['Status', 'Stock', 'Serial', 'Groups', 'RAP', 'Config', 'Funnel', 'Roblox', 'Auth', 'Projects', 'Games', 'Members', 'Roles', 'API keys', 'Users', 'Audit', 'System'];
+const GROUP_ORDER = ['Status', 'Stock', 'Serial', 'Groups', 'RAP', 'Config', 'Funnel', 'Events', 'Roblox', 'Auth', 'Projects', 'Games', 'Members', 'Roles', 'API keys', 'Users', 'Audit', 'System'];
 
 /**
  * Self-documenting API. An onRoute hook captures every route as it registers, so any new

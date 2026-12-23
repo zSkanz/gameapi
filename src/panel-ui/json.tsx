@@ -50,6 +50,17 @@ export function tokenizeJson(code: string): JsonToken[] {
 /** Past this the coloured spans (tens of thousands, rebuilt per keystroke) make typing lag: plain text. */
 const HIGHLIGHT_MAX_CHARS = 100_000;
 
+/** Read-only, coloured. */
+export function JsonBlock({ value }: { value: unknown }) {
+  return (
+    <pre className="code-block">
+      <code>
+        {tokenizeJson(JSON.stringify(value, null, 2)).map((t, i) => (t.cls === null ? t.text : <span key={i} className={t.cls}>{t.text}</span>))}
+      </code>
+    </pre>
+  );
+}
+
 export function JsonEditor({
   id,
   value,

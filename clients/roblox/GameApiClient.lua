@@ -50,6 +50,10 @@
 --   -- The names are yours: a new one creates its category in the panel
 --   api:setPlayerPlatform(player, "Console", "PlayStation")
 --
+--   -- event log: trades, rare drops, bans... searched in the panel's Events tab. Also queued
+--   api:logTrade(playerA, { "legendary-sword" }, playerB, { { item = "golden-crown", serial = 7 } })
+--   api:logEvent("rare-drop", { players = { player }, items = { "dragon-egg" }, data = { chance = 0.001 } })
+--
 --   -- Discord (or any webhook) through the API, which Discord does not block like Roblox
 --   api:sendWebhook("purchases", { content = `{player.Name} bought the Dragon Sword` })
 --
@@ -156,9 +160,21 @@ export type RelayMessage = {
 export type RelayOptions = { threadId: string? }
 
 -- API status. on = working, off = turned off in the panel, down = failing (or the API is unreachable).
-export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "config" | "roblox" | "relay"
+export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "events" | "config" | "roblox" | "relay"
 export type FeatureStatus = { state: "on" | "off" | "down", reason: string? }
 export type ApiStatus = { status: "ok" | "partial" | "down", features: { [string]: FeatureStatus }, checkedAt: string }
+
+-- Events. An item is its key, or a table when there is more to say. Extra fields are kept.
+export type EventItem = string | { item: string, name: string?, serial: (number | string)?, quantity: number?, [string]: any }
+-- In a trade, a player's items are what they GAVE.
+export type EventPlayer = PlayerRef | { player: PlayerRef, items: { EventItem }? }
+export type EventInfo = {
+	message: string?, -- one line for people, shown and searched in the panel
+	players: { EventPlayer }?,
+	items: { EventItem }?, -- items of the event itself, when they belong to no player in particular
+	data: { [string]: any }?, -- anything else worth keeping; must survive JSONEncode
+}
+type QueuedEvent = { type: string, eventId: string, at: number, message: string?, players: { any }, items: { any }, data: { [string]: any }? }
 
 -- Funnels. Roblox reads only these three custom fields and ignores anything else; so do we.
 export type CustomFields = { CustomField01: string?, CustomField02: string?, CustomField03: string? }
@@ -193,13 +209,16 @@ type ConfigState = {
 
 const FUNNEL_FLUSH_SIZE = 100 -- the server's per-request batch cap
 const FUNNEL_FLUSH_SECONDS = 20
+const EVENT_FLUSH_SIZE = 50 -- sent at this many queued, or with the funnels' timer
+const EVENT_QUEUE_MAX = 2000 -- kept while the API is unreachable; past it the oldest go
+const EVENT_MAX_BYTES = 15000 -- the server takes 16 KB per event
 const CONFIG_POLL_SECONDS = 15 -- a changed config reaches a server within this, plus the publish
 const CONFIG_POLL_MIN_SECONDS = 5
 const CONFIG_DOWNLOAD_ROUNDS = 3 -- times one check may start over when the version it was downloading is gone
 const STATUS_POLL_SECONDS = 60
 const STATUS_POLL_MIN_SECONDS = 15
 const STATUS_RECHECK_SECONDS = 5 -- one failed check is asked again this soon before anything is turned off
-const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "config", "roblox", "relay" }) :: any
+const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "events", "config", "roblox", "relay" }) :: any
 
 -- Server-side conditions worth retrying (with the SAME idempotency key).
 const RETRIABLE_CODES = table.freeze({
@@ -229,6 +248,7 @@ export type GameApi = typeof(setmetatable(
 		_funnelQueue: { [string]: FunnelBucket },
 		_lastStepAt: { [string]: number },
 		_platforms: { [number]: PlayerPlatform },
+		_events: { queue: { QueuedEvent }, sending: boolean, failing: boolean, dropped: number },
 		_config: ConfigState,
 		_images: { [string]: { at: number, image: ImageData } },
 	},
@@ -450,6 +470,7 @@ function GameApi.new(config: Config): GameApi
 		-- rather than the flush interval.
 		_lastStepAt = {},
 		_platforms = {},
+		_events = { queue = {}, sending = false, failing = false, dropped = 0 },
 		_images = {},
 		_config = {
 			loaded = false,
@@ -465,17 +486,29 @@ function GameApi.new(config: Config): GameApi
 	}
 	const api: GameApi = setmetatable(self, GameApi)
 
-	-- Funnel batches go out on a timer, at the size cap, when a player leaves and at shutdown.
+	-- Funnel and event batches go out on a timer, at the size cap and at shutdown (funnels also
+	-- when a player leaves).
 	task.spawn(function()
 		while true do
 			task.wait(FUNNEL_FLUSH_SECONDS)
 			pcall(api.flushFunnels, api)
+			pcall(api.flushEvents, api)
 		end
 	end)
 	-- Without this every shutdown silently drops its tail, which is exactly when a player
 	-- finishes onboarding and leaves.
 	game:BindToClose(function()
+		-- Side by side: shutdown allows 30 seconds for everything. flushEvents also waits for a
+		-- batch the timer had already taken.
+		local eventsDone = false
+		task.spawn(function()
+			pcall(api.flushEvents, api)
+			eventsDone = true
+		end)
 		pcall(api.flushFunnels, api)
+		while not eventsDone do
+			task.wait(0.1)
+		end
 	end)
 	-- Flush BEFORE forgetting them, or the last step of the session leaves with the player.
 	Players.PlayerRemoving:Connect(function(player)
@@ -1431,6 +1464,157 @@ function GameApi.flushFunnels(self: GameApi)
 			-- Analytics must never break the game: drop the batch and say so.
 			warn(`[GameApi] funnel flush failed for {funnelName}, dropped {#events} events: {err}`)
 		end
+	end
+end
+
+-- ── Events ─────────────────────────────────────────────────────────────────────
+-- A log of what happened in the game, searched in the panel's Events tab by type, player, item
+-- and date. Queued like funnels, but kept and sent again when the API does not answer: a trade
+-- log with holes is not much of a log. Needs events:write on the API key.
+
+const function eventPlayer(entry: any): any
+	const detailed = type(entry) == "table"
+	const who: any = if detailed then entry.player else entry
+	const items = if detailed then entry.items else nil
+	if typeof(who) == "Instance" then
+		return { id = (who :: Player).UserId, name = (who :: Player).Name, items = items }
+	end
+	-- Only the id is known; the name is there if they are still in this server.
+	const present = if type(who) == "number" then Players:GetPlayerByUserId(who) else nil
+	return { id = who, name = if present then present.Name else nil, items = items }
+end
+
+-- Log one event. Any type works, and a new one creates its filter in the panel; put what varies
+-- (names, ids) in players, items or data, not in the type. Never yields for the network and never
+-- raises over a bad `data`. Returns the event's id.
+--
+--   api:logEvent("rare-drop", { players = { player }, items = { "dragon-egg" }, data = { chance = 0.001 } })
+--   api:logEvent("ban", { players = { 1234567890 }, message = "Exploiting" })
+function GameApi.logEvent(self: GameApi, eventType: string, info: EventInfo?): string
+	const given: EventInfo = info or {}
+	const players = {}
+	for _, entry in given.players or {} do
+		table.insert(players, eventPlayer(entry))
+	end
+	local event: QueuedEvent = {
+		type = eventType,
+		eventId = HttpService:GenerateGUID(false),
+		at = DateTime.now().UnixTimestampMillis / 1000,
+		message = given.message,
+		players = players,
+		items = given.items or {},
+		data = given.data,
+	}
+
+	-- Encoded here, so one bad event is caught alone instead of taking its batch with it, and what
+	-- is queued cannot change if the game later edits the same tables.
+	const function freeze(): (boolean, any)
+		return pcall(function(): any
+			const json = HttpService:JSONEncode(event)
+			assert(#json <= EVENT_MAX_BYTES, "larger than 15 KB")
+			return HttpService:JSONDecode(json)
+		end)
+	end
+	local ok, frozen = freeze()
+	if not ok then
+		warn(`[GameApi] event "{eventType}" logged without its data: {frozen}`)
+		event.data = nil
+		ok, frozen = freeze()
+	end
+	if not ok then
+		warn(`[GameApi] event "{eventType}" not logged: {frozen}`)
+		return event.eventId
+	end
+	event = frozen
+
+	const state = self._events
+	table.insert(state.queue, event)
+	if #state.queue > EVENT_QUEUE_MAX then
+		table.remove(state.queue, 1)
+		state.dropped += 1
+	end
+	-- While the API is failing only the timer tries, or every new event would be a request.
+	if #state.queue >= EVENT_FLUSH_SIZE and not state.failing and not state.sending then
+		task.spawn(self.flushEvents, self)
+	end
+	return event.eventId
+end
+
+-- Log a finished trade: what each side gave. Call it once, after the items changed hands. It only
+-- records; stock, RAP and inventories do not move (see recordSale for the RAP).
+--
+--   api:logTrade(playerA, { { item = "legendary-sword", serial = 43 } }, playerB, { "golden-crown", "shield" })
+function GameApi.logTrade(
+	self: GameApi,
+	playerA: PlayerRef,
+	itemsFromA: { EventItem },
+	playerB: PlayerRef,
+	itemsFromB: { EventItem },
+	data: { [string]: any }?
+): string
+	return self:logEvent("trade", {
+		players = { { player = playerA, items = itemsFromA }, { player = playerB, items = itemsFromB } },
+		data = data,
+	})
+end
+
+-- Send everything queued. Safe to call by hand; with nothing queued it does nothing.
+function GameApi.flushEvents(self: GameApi)
+	const state = self._events
+	-- One at a time: an outage then costs one request at a time, and events stay in order.
+	while state.sending do
+		task.wait(0.1)
+	end
+	state.sending = true
+	pcall(self._sendEvents, self, #state.queue)
+	state.sending = false
+end
+
+-- Send the first `count` queued events, in batches. Stops at the first batch that has to wait.
+function GameApi._sendEvents(self: GameApi, count: number)
+	const state = self._events
+	while count > 0 and #state.queue > 0 do
+		-- Take the batch BEFORE the request, so events queued meanwhile are not mixed in.
+		const batch = table.move(state.queue, 1, math.min(#state.queue, EVENT_FLUSH_SIZE), 1, {})
+		state.queue = table.move(state.queue, #batch + 1, #state.queue, 1, {})
+		count -= #batch
+
+		const ok, result = pcall(function(): any
+			-- No Idempotency-Key: each event has its own id.
+			return self:_request("POST", "/events/log", { serverId = if game.JobId ~= "" then game.JobId else nil, events = batch })
+		end)
+
+		if ok then
+			state.failing = false
+			for _, bad in result.rejected do
+				const event = batch[bad.index + 1]
+				warn(`[GameApi] the API refused an event "{if event then event.type else "?"}": {bad.reason}`)
+			end
+			if state.dropped > 0 then
+				warn(`[GameApi] {state.dropped} events were lost while the API was unavailable`)
+				state.dropped = 0
+			end
+			continue
+		end
+
+		const err: any = if type(result) == "table" then result else { code = "UNKNOWN", message = tostring(result), status = 0 }
+		if err.status == 400 or err.status == 413 then
+			-- Sending the same thing again would fail the same way.
+			warn(`[GameApi] the API refused {#batch} events ({err.code}: {err.message})`)
+			continue
+		end
+		-- Anything else can pass: an outage, the feature turned off, a key still without
+		-- events:write. Back to the front of the queue for the next round.
+		if not state.failing then
+			const hint = if err.code == "FORBIDDEN" then " Give this API key events:write in the panel." else ""
+			warn(`[GameApi] events are waiting, the API did not take them ({err.code}: {err.message}).{hint}`)
+		end
+		state.failing = true
+		const waiting = table.move(state.queue, 1, #state.queue, #batch + 1, batch)
+		const excess = math.max(0, #waiting - EVENT_QUEUE_MAX)
+		state.dropped += excess
+		state.queue = table.move(waiting, excess + 1, #waiting, 1, {})
+		return
 	end
 end
 
