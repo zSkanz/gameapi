@@ -11,11 +11,28 @@ const STOCK_COLUMNS: SortColumns<StockSort> = {
   linked: ['(SELECT COUNT(*) FROM serial x WHERE x.game_id = s.game_id AND x.stock_key = s.stock_key AND x.deleted_at IS NULL)', 'desc'],
 };
 import { Errors } from '../../core/errors/app-error';
+import { Coalescer } from '../../core/db/coalesce';
 import { paginate, withTx } from '../../core/db/tx';
 import { fingerprint } from '../../core/idempotency/idempotency';
 import { stockOperations } from '../../core/metrics';
 import { StockErrors } from './stock.errors';
 import type { StockCache } from './stock.cache';
+
+interface Mutation {
+  eventId: string;
+  op: 'decrease' | 'adjust' | 'set_max';
+  requested: number;
+  fp: string;
+  actorId: string;
+}
+interface MutationResult {
+  found: boolean;
+  replay: boolean;
+  oldValue: number;
+  newValue: number;
+  applied: number;
+  max: number;
+}
 
 export interface DecreaseResult {
   gameId: string;
@@ -89,15 +106,8 @@ export class StockRepository {
    * lock is held for a single statement, which is what lets one hot key take thousands of
    * purchases per second.
    */
-  private async mutate(
-    gameId: string,
-    stockKey: string,
-    eventId: string,
-    op: 'decrease' | 'adjust' | 'set_max',
-    requested: number,
-    fp: string,
-    actorId: string,
-  ): Promise<{ found: boolean; replay: boolean; oldValue: number; newValue: number; applied: number; max: number }> {
+  private async mutateOne(gameId: string, stockKey: string, m: Mutation): Promise<MutationResult> {
+    const { eventId, op, requested, fp, actorId } = m;
     const next =
       op === 'decrease'
         ? 'GREATEST(0, prev.old_value - $3)'
@@ -143,6 +153,85 @@ export class StockRepository {
     const oldValue = Number(row.old_value);
     const newValue = Number(row.new_value);
     return { found: true, replay: false, oldValue, newValue, applied: newValue - oldValue, max: Number(row.new_max) };
+  }
+
+  /** Requests for the same key that arrive together share a transaction (see core/db/coalesce.ts). */
+  private readonly mutations = new Coalescer<Mutation, MutationResult>((k, items) => {
+    const [gameId, stockKey] = JSON.parse(k) as [string, string];
+    if (items.length === 1) return this.mutateOne(gameId, stockKey, items[0]!).then((r) => [r]);
+    return this.mutateBatch(gameId, stockKey, items);
+  });
+
+  private mutate(gameId: string, stockKey: string, eventId: string, op: Mutation['op'], requested: number, fp: string, actorId: string): Promise<MutationResult> {
+    return this.mutations.submit(JSON.stringify([gameId, stockKey]), { eventId, op, requested, fp, actorId });
+  }
+
+  /**
+   * Many mutations of one key in one transaction, applied in arrival order with the same rules as
+   * mutateOne. The row lock is taken first, in its own statement, so the ledger read after it sees
+   * every earlier mutation: that is what makes a retried Idempotency-Key replay here too.
+   */
+  private async mutateBatch(gameId: string, stockKey: string, items: Mutation[]): Promise<(MutationResult | Error)[]> {
+    return withTx(this.pg, async (c) => {
+      const s = await c.query(
+        `SELECT current_stock, max_stock FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL FOR UPDATE`,
+        [gameId, stockKey],
+      );
+      if (!s.rows[0]) return items.map(() => ({ found: false, replay: false, oldValue: 0, newValue: 0, applied: 0, max: 0 }));
+      const prev = await c.query(
+        `SELECT event_id, applied, new_value, fingerprint FROM stock_ledger
+         WHERE game_id=$1 AND stock_key=$2 AND event_id = ANY($3::text[])`,
+        [gameId, stockKey, items.map((i) => i.eventId)],
+      );
+      const seen = new Map<string, { applied: number; newValue: number; fp: string | null }>(
+        prev.rows.map((r) => [r.event_id as string, { applied: Number(r.applied), newValue: Number(r.new_value), fp: r.fingerprint as string | null }]),
+      );
+      let cur = Number(s.rows[0].current_stock);
+      let max = Number(s.rows[0].max_stock);
+      const rows: (Mutation & { applied: number; value: number })[] = [];
+      const out = items.map((i): MutationResult | Error => {
+        const p = seen.get(i.eventId);
+        if (p) {
+          if (p.fp && p.fp !== i.fp) return Errors.idempotencyKeyReused();
+          return { found: true, replay: true, oldValue: p.newValue - p.applied, newValue: p.newValue, applied: p.applied, max };
+        }
+        const old = cur;
+        if (i.op === 'decrease') cur = Math.max(0, cur - i.requested);
+        else if (i.op === 'adjust') cur = Math.min(Math.max(0, cur + i.requested), max);
+        else {
+          cur = Math.min(cur, i.requested);
+          max = i.requested;
+        }
+        rows.push({ ...i, applied: cur - old, value: cur });
+        seen.set(i.eventId, { applied: cur - old, newValue: cur, fp: i.fp });
+        return { found: true, replay: false, oldValue: old, newValue: cur, applied: cur - old, max };
+      });
+      if (rows.length > 0) {
+        await c.query(
+          `WITH ledger AS (
+             INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, fingerprint, api_key_id)
+             SELECT i.event_id, $1, $2, i.op, i.requested, i.applied, i.new_value, i.fp, i.actor
+               FROM unnest($3::text[], $4::text[], $5::bigint[], $6::bigint[], $7::bigint[], $8::text[], $9::text[])
+                 WITH ORDINALITY AS i(event_id, op, requested, applied, new_value, fp, actor, n) ORDER BY i.n
+           )
+           UPDATE stock SET current_stock = $10, max_stock = $11, updated_at = now() WHERE game_id=$1 AND stock_key=$2`,
+          [
+            gameId,
+            stockKey,
+            rows.map((r) => r.eventId),
+            rows.map((r) => r.op),
+            rows.map((r) => r.requested),
+            rows.map((r) => r.applied),
+            rows.map((r) => r.value),
+            rows.map((r) => r.fp),
+            rows.map((r) => r.actorId),
+            cur,
+            max,
+          ],
+        );
+      }
+      return out;
+    });
   }
 
   // ---------------------------------------------------------------- decrease

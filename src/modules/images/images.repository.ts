@@ -90,6 +90,46 @@ const notApproved = (code: string, status: ImageStatus) =>
     { details: { code, status } },
   );
 
+const LOADS_FLUSH_MS = 2_000;
+const PIXEL_CACHE_CHARS = 64 * 1024 * 1024;
+
+/** Least recently used pictures, bounded by size (about 200 pictures of 256x256 per process). */
+class PixelCache {
+  private readonly map = new Map<string, { data: Promise<string | null>; size: number }>();
+  private total = 0;
+
+  get(hash: string): Promise<string | null> | undefined {
+    const e = this.map.get(hash);
+    if (!e) return undefined;
+    this.map.delete(hash); // re-inserted last = most recently used
+    this.map.set(hash, e);
+    return e.data;
+  }
+
+  set(hash: string, data: Promise<string | null>): void {
+    this.map.set(hash, { data, size: 0 });
+  }
+
+  /** The size is only known once read; make room for it. */
+  loaded(hash: string, size: number): void {
+    const e = this.map.get(hash);
+    if (!e) return;
+    e.size = size;
+    this.total += size;
+    for (const k of this.map.keys()) {
+      if (this.total <= PIXEL_CACHE_CHARS) break;
+      this.delete(k);
+    }
+  }
+
+  delete(hash: string): void {
+    const e = this.map.get(hash);
+    if (!e) return;
+    this.map.delete(hash);
+    this.total -= e.size;
+  }
+}
+
 export class ImagesRepository {
   constructor(private readonly pg: Pool) {}
 
@@ -205,23 +245,80 @@ export class ImagesRepository {
     return total;
   }
 
-  /** The hot path a game server calls: one statement that reads the pixels and counts the load. */
-  async load(gameId: string, code: string): Promise<{ width: number; height: number; rgbaZstd: Buffer }> {
+  /**
+   * The hot path a game server calls. The pixels (base64 of the zstd bytes, as sent) are cached by
+   * content hash, which never goes stale; whether the code may be shown is read every time, so a
+   * deleted, rejected or expired code stops working at once, on every replica.
+   */
+  async load(gameId: string, code: string): Promise<{ width: number; height: number; data: string }> {
     const r = await this.pg.query(
-      `UPDATE image_code SET loads = loads + 1, last_load_at = now()
-        WHERE game_id = $1 AND code = $2 AND status = 'approved' AND ${LIVE}
-        RETURNING width, height, rgba_zstd`,
+      `SELECT status, ${LIVE} AS live, width, height, content_hash FROM image_code WHERE game_id = $1 AND code = $2`,
       [gameId, code],
     );
     const row = r.rows[0];
-    if (row) return { width: row.width, height: row.height, rgbaZstd: row.rgba_zstd };
-    const s = await this.pg.query(`SELECT status, ${LIVE} AS live FROM image_code WHERE game_id = $1 AND code = $2`, [gameId, code]);
-    if (!s.rows[0]) throw imageNotFound(code);
-    if (!s.rows[0].live) throw imageExpired(code);
-    throw notApproved(code, s.rows[0].status);
+    if (!row) throw imageNotFound(code);
+    if (!row.live) throw imageExpired(code);
+    if (row.status !== 'approved') throw notApproved(code, row.status);
+    const hash = row.content_hash as string;
+    let pixels = this.pixels.get(hash);
+    if (!pixels) {
+      pixels = this.readPixels(gameId, code, hash);
+      this.pixels.set(hash, pixels);
+    }
+    const data = await pixels;
+    if (data === null) throw imageNotFound(code); // deleted between the two reads
+    this.countLoad(gameId, code);
+    return { width: row.width, height: row.height, data };
+  }
+
+  /** In flight or loaded, so many servers asking for one new picture cost one read. */
+  private readonly pixels = new PixelCache();
+
+  private readPixels(gameId: string, code: string, hash: string): Promise<string | null> {
+    const p = this.pg
+      .query(`SELECT rgba_zstd FROM image_code WHERE game_id = $1 AND code = $2 AND content_hash = $3`, [gameId, code, hash])
+      .then((r) => (r.rows[0] ? (r.rows[0].rgba_zstd as Buffer).toString('base64') : null));
+    p.then(
+      (data) => (data === null ? this.pixels.delete(hash) : this.pixels.loaded(hash, data.length)),
+      () => this.pixels.delete(hash),
+    );
+    return p;
+  }
+
+  // Loads are added up in memory and written together: one row update per code and interval,
+  // instead of one per load.
+  private readonly loads = new Map<string, { gameId: string; code: string; n: number }>();
+  private flushTimer: NodeJS.Timeout | null = null;
+
+  private countLoad(gameId: string, code: string): void {
+    const k = `${gameId}/${code}`;
+    const l = this.loads.get(k);
+    if (l) l.n++;
+    else this.loads.set(k, { gameId, code, n: 1 });
+    if (!this.flushTimer) {
+      this.flushTimer = setTimeout(() => void this.flushLoads().catch(() => undefined), LOADS_FLUSH_MS);
+      this.flushTimer.unref();
+    }
+  }
+
+  async flushLoads(): Promise<void> {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    // Sorted: two processes updating the same rows in different orders would deadlock.
+    const l = [...this.loads.values()].sort((a, b) => (a.gameId + a.code < b.gameId + b.code ? -1 : 1));
+    this.loads.clear();
+    if (l.length === 0) return;
+    await this.pg.query(
+      `WITH hit AS (SELECT * FROM unnest($1::text[], $2::text[], $3::int[]) AS h(game_id, code, n)),
+            held AS (SELECT i.game_id, i.code FROM image_code i JOIN hit USING (game_id, code) ORDER BY i.game_id, i.code FOR NO KEY UPDATE OF i)
+       UPDATE image_code i SET loads = i.loads + hit.n, last_load_at = now()
+         FROM hit JOIN held USING (game_id, code) WHERE i.game_id = hit.game_id AND i.code = hit.code`,
+      [l.map((x) => x.gameId), l.map((x) => x.code), l.map((x) => x.n)],
+    );
   }
 
   async get(gameId: string, code: string): Promise<ImageInfo> {
+    await this.flushLoads(); // so `loads` includes what this process just served
     const r = await this.pg.query(`SELECT ${INFO_COLS} FROM image_code WHERE game_id = $1 AND code = $2`, [gameId, code]);
     if (!r.rows[0]) throw imageNotFound(code);
     return toInfo(r.rows[0]);

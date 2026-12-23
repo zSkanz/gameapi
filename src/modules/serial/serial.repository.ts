@@ -20,6 +20,7 @@ const SERIAL_COLUMNS: SortColumns<SerialSort> = {
 };
 import { Errors } from '../../core/errors/app-error';
 import { MAX_SERIAL } from '../../core/constants';
+import { Coalescer } from '../../core/db/coalesce';
 import { paginate, withTx, type Queryable } from '../../core/db/tx';
 import type { StockCache } from '../stock/stock.cache';
 import { SerialErrors } from './serial.errors';
@@ -149,74 +150,97 @@ export class SerialRepository {
   }
 
   // ---------------------------------------------------------------- issue
-  async issue(gameId: string, serialKey: string, eventId: string, keyId: string): Promise<IssueResult> {
-    let touchedStock: string | null = null;
-    const result = await withTx(this.pg, async (c) => {
-      // 1) idempotency claim (rolled back if the issue can't be fulfilled)
-      const claim = await c.query(
-        `INSERT INTO serial_ledger (event_id, game_id, serial_key, issued, api_key_id)
-         VALUES ($1, $2, $3, 0, $4)
-         ON CONFLICT (game_id, serial_key, event_id) DO NOTHING
-         RETURNING id`,
-        [eventId, gameId, serialKey, keyId],
-      );
-      if ((claim.rowCount ?? 0) === 0) {
-        const prev = await c.query(
-          `SELECT issued FROM serial_ledger WHERE game_id=$1 AND serial_key=$2 AND event_id=$3`,
-          [gameId, serialKey, eventId],
-        );
-        const issued = Number(prev.rows[0].issued);
-        const state = await this.readState(c, gameId, serialKey);
-        return { gameId, serialKey, serial: issued, remaining: state ? state.remaining : null, replayed: true };
-      }
+  private readonly issues = new Coalescer<{ eventId: string; keyId: string }, IssueResult>((k, items) => {
+    const [gameId, serialKey] = JSON.parse(k) as [string, string];
+    return this.issueBatch(gameId, serialKey, items);
+  });
 
-      // 2) lock the serial and check the caps
+  issue(gameId: string, serialKey: string, eventId: string, keyId: string): Promise<IssueResult> {
+    return this.issues.submit(JSON.stringify([gameId, serialKey]), { eventId, keyId });
+  }
+
+  /**
+   * Requests for one issuer that arrive together share this transaction (see core/db/coalesce.ts).
+   * The row lock comes first, so the ledger read after it sees every earlier issue of this key and a
+   * retried Idempotency-Key gets the number it already has. Numbers go out in arrival order; when
+   * the max or the linked stock runs out, only the requests past the end are refused.
+   */
+  private async issueBatch(gameId: string, serialKey: string, items: { eventId: string; keyId: string }[]): Promise<(IssueResult | Error)[]> {
+    let touchedStock: string | null = null;
+    const results = await withTx(this.pg, async (c) => {
       const s = await c.query(
         `SELECT next_num, max_num, stock_key FROM serial
          WHERE game_id=$1 AND serial_key=$2 AND deleted_at IS NULL FOR UPDATE`,
         [gameId, serialKey],
       );
-      if (s.rowCount === 0) throw SerialErrors.notFound(gameId, serialKey);
-      const next = Number(s.rows[0].next_num);
-      const max = s.rows[0].max_num == null ? null : Number(s.rows[0].max_num);
-      const stockKey = (s.rows[0].stock_key ?? null) as string | null;
+      const prev = await c.query(
+        `SELECT event_id, issued FROM serial_ledger WHERE game_id=$1 AND serial_key=$2 AND event_id = ANY($3::text[])`,
+        [gameId, serialKey, items.map((i) => i.eventId)],
+      );
+      const known = new Map<string, number>(prev.rows.map((r) => [r.event_id as string, Number(r.issued)]));
+      const row = s.rows[0];
+      const max = row?.max_num == null ? null : Number(row.max_num);
+      const stockKey = (row?.stock_key ?? null) as string | null;
+      let next = row ? Number(row.next_num) : 0;
+
+      let stock: number | null = null;
+      if (stockKey) {
+        const st = await c.query(
+          `SELECT current_stock FROM stock WHERE game_id=$1 AND stock_key=$2 AND deleted_at IS NULL FOR UPDATE`,
+          [gameId, stockKey],
+        );
+        stock = st.rows[0] ? Number(st.rows[0].current_stock) : 0; // missing or deleted = nothing left
+      }
 
       // Hard cap even for "infinite" serials so an issued number never exceeds 2^53-1,
       // where Number(bigint) would round and start handing out duplicates.
-      const ceiling = max !== null ? max : MAX_SERIAL;
-      if (next > ceiling) {
-        throw SerialErrors.exhausted(gameId, serialKey, max !== null ? 'max reached' : 'serial space exhausted');
-      }
+      const ceiling = max ?? MAX_SERIAL;
+      const given: { eventId: string; keyId: string; serial: number; stock: number | null }[] = [];
+      const out = items.map((i): IssueResult | Error => {
+        const before = known.get(i.eventId);
+        if (before !== undefined) {
+          return { gameId, serialKey, serial: before, remaining: row ? computeRemaining(max, next, stock) : null, replayed: true };
+        }
+        if (!row) return SerialErrors.notFound(gameId, serialKey);
+        if (next > ceiling) return SerialErrors.exhausted(gameId, serialKey, max !== null ? 'max reached' : 'serial space exhausted');
+        if (stock !== null) {
+          if (stock <= 0) return SerialErrors.exhausted(gameId, serialKey, 'linked stock depleted');
+          stock--;
+        }
+        const serial = next++;
+        given.push({ ...i, serial, stock });
+        known.set(i.eventId, serial);
+        return { gameId, serialKey, serial, remaining: computeRemaining(max, next, stock), replayed: false };
+      });
+      if (given.length === 0) return out;
 
-      // 3) if linked to a stock, decrement it atomically (0 or missing -> exhausted)
-      let stockAfter: number | null = null;
+      const keyIds = given.map((g) => g.keyId);
+      await c.query(
+        `WITH ledger AS (
+           INSERT INTO serial_ledger (event_id, game_id, serial_key, issued, api_key_id)
+           SELECT i.event_id, $1, $2, i.issued, i.key_id
+             FROM unnest($3::text[], $4::bigint[], $5::text[]) AS i(event_id, issued, key_id) ORDER BY i.issued
+         )
+         UPDATE serial SET next_num = $6, updated_at = now() WHERE game_id=$1 AND serial_key=$2`,
+        [gameId, serialKey, given.map((g) => g.eventId), given.map((g) => g.serial), keyIds, next],
+      );
       if (stockKey) {
-        const u = await c.query(
-          `UPDATE stock SET current_stock = current_stock - 1, updated_at = now()
-           WHERE game_id=$1 AND stock_key=$2 AND current_stock > 0 AND deleted_at IS NULL
-           RETURNING current_stock`,
-          [gameId, stockKey],
-        );
-        if (u.rowCount === 0) throw SerialErrors.exhausted(gameId, serialKey, 'linked stock depleted');
-        stockAfter = Number(u.rows[0].current_stock);
         // Keep the stock ledger complete: every unit that leaves the stock has a row.
         await c.query(
-          `INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, api_key_id)
-           VALUES ($1, $2, $3, 'serial_issue', 1, -1, $4, $5)`,
-          [`serial:${serialKey}:${eventId}`, gameId, stockKey, stockAfter, keyId],
+          `WITH ledger AS (
+             INSERT INTO stock_ledger (event_id, game_id, stock_key, op, requested, applied, new_value, api_key_id)
+             SELECT i.event_id, $1, $2, 'serial_issue', 1, -1, i.new_value, i.key_id
+               FROM unnest($3::text[], $4::bigint[], $5::text[]) AS i(event_id, new_value, key_id) ORDER BY i.new_value DESC
+           )
+           UPDATE stock SET current_stock = $6, updated_at = now() WHERE game_id=$1 AND stock_key=$2`,
+          [gameId, stockKey, given.map((g) => `serial:${serialKey}:${g.eventId}`), given.map((g) => g.stock), keyIds, stock],
         );
         touchedStock = stockKey;
       }
-
-      // 4) issue the number, advance the counter, fill the ledger
-      const issued = next;
-      await c.query(`UPDATE serial SET next_num = next_num + 1, updated_at = now() WHERE game_id=$1 AND serial_key=$2`, [gameId, serialKey]);
-      await c.query(`UPDATE serial_ledger SET issued=$4 WHERE game_id=$1 AND serial_key=$2 AND event_id=$3`, [gameId, serialKey, eventId, issued]);
-
-      return { gameId, serialKey, serial: issued, remaining: computeRemaining(max, issued + 1, stockAfter), replayed: false };
+      return out;
     });
     if (touchedStock) await this.stockCache.invalidate(gameId, touchedStock);
-    return result;
+    return results;
   }
 
   // ---------------------------------------------------------------- read state

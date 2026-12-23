@@ -8,7 +8,7 @@ This document describes the system as built. The README covers usage.
    never goes below zero and a retried request never applies twice.
 2. **Multi-tenant access.** Projects group games; people have a role per project and
    optionally global roles; game servers use project-scoped keys.
-3. **Cheap hot path.** A purchase costs one SQL statement and one Redis round trip.
+3. **Cheap hot path.** A purchase costs one SQL statement, or a share of one when many arrive together.
 4. **Operable on one VPS,** scaling out by adding API replicas.
 
 ## 2. Components
@@ -32,7 +32,9 @@ to Postgres. `/ready` depends on Postgres only; `/degraded` reports Redis.
    anything else → compared in constant time with the root keys. Results (including
    misses) are cached in-process by sha256 of the token. Failures from one IP beyond
    `RATE_LIMIT_AUTH_FAIL_PER_MIN` get 429.
-2. `onRequest` **rate limit** — sliding window per credential and per game, one MULTI.
+2. `onRequest` **rate limit** — sliding window per credential and per game, counted in
+   memory and synced with Redis every 100 ms (a caller can pass its limit by 1-2% across replicas).
+   Logins, failed authentications and any limit under 1,000 per minute are checked in Redis exactly.
 3. `preHandler` **authorization** — `requireGame(perm)` resolves `:gameId` → project
    (cached), rejects disabled games/projects, checks `perm` in that project.
    `requireProject(perm)` / `requireGlobal(perm)` guard admin routes. A caller who can't
@@ -73,7 +75,10 @@ else is reachable.
 
 ## 5. Stock and serial correctness
 
-A stock mutation is one statement:
+Requests for the same key that reach a process while another is running wait in memory and go
+together in one transaction (`core/db/coalesce.ts`), at most 500 at a time: lock the row, read the
+ledger for replays, apply each request in order, write the ledger rows and the new value. A lone
+stock mutation, the common case, is one statement:
 
 ```sql
 WITH prev  AS (SELECT current_stock, max_stock FROM stock WHERE … FOR UPDATE),
@@ -128,7 +133,7 @@ bound; add retention or partitioning when they reach tens of millions of rows.
 | `LOG_REQUESTS=false` | Very high request rates |
 | Bigger Postgres / faster disk | Many distinct keys written per second |
 
-A single hot key is bounded by row-lock throughput (one statement at a time per key).
+A single hot key is bounded by one transaction at a time per key, each carrying up to 500 requests.
 `scripts/loadtest.mjs` measures it.
 
 ## 8. Failure modes

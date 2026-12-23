@@ -232,18 +232,22 @@ can be restored; purging (irreversible) needs full control of the project.
 
 ## Scale
 
-- **Purchases are one SQL statement.** Lock, idempotency claim, ledger row and update happen
+- **Requests for one hot item share a transaction.** Purchases and serials of the same key that
+  arrive while another is running go together in the next one (`src/core/db/coalesce.ts`), so a
+  hot key uses one connection per process and gets cheaper per request as it gets busier. A lone
+  purchase is still one SQL statement: lock, idempotency claim, ledger row and update happen
   in a single autocommit statement, so a hot item's row lock is held for microseconds.
-  Measured on a 4-vCPU box shared by API, Postgres, Redis and the load generator (one Node
-  process, `scripts/loadtest.mjs`): one hot key **~1,700 purchases/s** (was ~520 before this
-  change), 1,000 keys ~3,700/s, cached reads ~9,500/s, zero oversell.
+  Measured with one API process on a 4-vCPU box shared with Postgres, Redis and the load
+  generator (100 connections): one hot key **~8,100 purchases/s** (was ~1,300) and **~9,900
+  serials/s** (was ~640), 200 keys ~3,500 purchases/s, cached reads ~20,000/s, zero oversell.
+  With 4 processes, 100,000 players asking for the same serial at once are served in ~9 s.
 - **Scale out:** `API_REPLICAS` (containers behind Caddy) and/or `CLUSTER_WORKERS` (Node
   workers per container). Past ~10 processes, enable PgBouncer: `docker compose --profile
   pgbouncer up` and `DB_HOST=pgbouncer`. Keep `replicas × workers × PG_POOL_MAX` under
   `PG_MAX_CONNECTIONS` when connecting directly.
 - **Cheap hot path:** credentials and game status are cached in-process (30 s / 5 s), the
-  rate limiter costs one Redis round trip, reads are served from a 3 s Redis cache that
-  every write invalidates, `LOG_REQUESTS=false` drops per-request logs.
+  rate limiter counts in memory and syncs with Redis every 100 ms, reads are served from a 3 s Redis cache that
+  every write invalidates, image pixels are cached in-process by content, `LOG_REQUESTS=false` drops per-request logs.
 - **Load test:** `node scripts/loadtest.mjs http://localhost:3000 <rootKey> 20 200`.
 
 ## Production

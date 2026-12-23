@@ -20,6 +20,7 @@ export const imagesModule: ResourceModule = {
         purger = null;
       });
     }
+    scope.addHook('onClose', () => repo.flushLoads().catch(() => undefined));
     registerImagesRoutes(scope, repo);
   },
 };

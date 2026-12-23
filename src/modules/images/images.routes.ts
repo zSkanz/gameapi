@@ -143,8 +143,8 @@ export function registerImagesRoutes(app: FastifyInstance, repo: ImagesRepositor
       const { gameId, code } = parseInput(S.CodeParams, req.params);
       const { compression } = parseInput(S.LoadQuery, req.query);
       const img = await repo.load(gameId, code);
-      const bytes = compression === 'zstd' ? img.rgbaZstd : zstdDecompressSync(img.rgbaZstd);
-      return ok({ code, width: img.width, height: img.height, format: 'rgba8', compression, data: bytes.toString('base64') }, req.id);
+      const data = compression === 'zstd' ? img.data : zstdDecompressSync(Buffer.from(img.data, 'base64')).toString('base64');
+      return ok({ code, width: img.width, height: img.height, format: 'rgba8', compression, data }, req.id);
     },
   );
 

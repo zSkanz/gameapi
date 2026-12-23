@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { rateLimitPlugin, registerRateLimitHook } from '../../src/core/plugins/ratelimit';
 import { registerErrorHandler } from '../../src/core/plugins/error-handler';
@@ -67,5 +67,67 @@ describe('request rate limiter', () => {
     await new Promise((r) => setImmediate(r)); // the refund is fire-and-forget
     expect(gameCount()).toBe(KEY_LIMIT);
     expect((await hit('b')).statusCode).toBe(200); // another key of the game is unaffected
+  });
+});
+
+// Limits of 1,000 and up are counted in memory and sent to Redis in the background.
+describe('request rate limiter, high limits', () => {
+  const LIMIT = 1000;
+  const start = async (redis: unknown) => {
+    const a = Fastify();
+    a.decorate('config', { env: { REDIS_KEY_PREFIX: 't:' } } as never);
+    a.decorate('redis', redis as never);
+    await rateLimitPlugin(a);
+    await a.ready();
+    return a;
+  };
+  const accepted = async (a: FastifyInstance, n: number) => {
+    let ok = 0;
+    for (let i = 0; i < n; i++) await a.rateLimiter.takeFast(['key:k', LIMIT], ['game:g', LIMIT * 10]).then(() => ok++, () => undefined);
+    return ok;
+  };
+
+  beforeEach(() => void vi.useFakeTimers({ now: 60_000 * 100 + 1000 }));
+  afterEach(() => void vi.useRealTimers());
+
+  it('refuses past the limit without a round trip per request, and does not charge the game for refusals', async () => {
+    const f = fakeRedis();
+    const a = await start(f.redis);
+    expect(await accepted(a, LIMIT + 200)).toBe(LIMIT);
+    expect(f.trips()).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f.trips()).toBe(2);
+    expect(f.store.get('t:rl:game:g:100')).toBe(LIMIT);
+    await a.close();
+  });
+
+  it('counts what other processes accepted, once synced', async () => {
+    const f = fakeRedis();
+    const [a, b] = [await start(f.redis), await start(f.redis)];
+    expect(await accepted(a, 600)).toBe(600);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await accepted(b, 600)).toBe(400);
+    await a.close();
+    await b.close();
+  });
+
+  it('carries the previous window over, including hits not yet sent when it ended', async () => {
+    const f = fakeRedis();
+    const a = await start(f.redis);
+    await accepted(a, LIMIT);
+    vi.setSystemTime(60_000 * 101); // the next window, before any background sync
+    expect(await accepted(a, 10)).toBe(0);
+    vi.setSystemTime(60_000 * 101 + 30_000); // half of the previous window still weighs
+    expect(await accepted(a, LIMIT)).toBeGreaterThan(400);
+    expect(f.store.get('t:rl:key:k:100')).toBe(LIMIT);
+    await a.close();
+  });
+
+  it('keeps answering, counting alone, when Redis is down', async () => {
+    const broken = fakeRedis();
+    const multi = broken.redis.multi;
+    const a = await start({ multi: () => Object.assign(multi(), { exec: async () => Promise.reject(new Error('down')) }) });
+    expect(await accepted(a, LIMIT + 50)).toBe(LIMIT);
+    await a.close();
   });
 });

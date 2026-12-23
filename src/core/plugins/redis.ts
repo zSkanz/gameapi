@@ -30,6 +30,7 @@ export function createRedis(config: AppConfig): Redis {
     connectTimeout: 3_000,
     commandTimeout: 3_000,
     lazyConnect: false,
+    enableAutoPipelining: true,
   };
   return new IORedis(options);
 }
