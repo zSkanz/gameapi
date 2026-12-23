@@ -109,7 +109,8 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  wide?: boolean;
+  /** 'json' is wider still: names, types and values side by side, a few levels deep. */
+  wide?: boolean | 'json';
   /** false = backdrop clicks and Escape are both refused; only the footer closes it. */
   dismissable?: boolean;
 }) {
@@ -124,7 +125,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className={wide ? 'dialog-wide' : undefined}
+      className={wide === 'json' ? 'dialog-json' : wide ? 'dialog-wide' : undefined}
       aria-labelledby={titleId}
       onClose={onClose}
       onCancel={(e) => {

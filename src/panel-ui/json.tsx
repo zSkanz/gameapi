@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent, type RefObject } from 'react';
 
 /**
  * JSON highlighting and the editor the Config tab's json values are typed into.
@@ -70,6 +70,8 @@ export function JsonEditor({
   tokenize = tokenizeJson,
   rows = 14,
   minHeight,
+  errorLine,
+  inputRef,
 }: {
   id?: string;
   value: string;
@@ -80,8 +82,13 @@ export function JsonEditor({
   tokenize?: (code: string) => { text: string; cls: string | null }[];
   rows?: number;
   minHeight?: string;
+  /** Line to mark as wrong. Passing it (null = nothing wrong) also turns the line numbers on. */
+  errorLine?: number | null;
+  inputRef?: RefObject<HTMLTextAreaElement>;
 }): JSX.Element {
   const pre = useRef<HTMLPreElement>(null);
+  const gutter = useRef<HTMLPreElement>(null);
+  const numbered = errorLine !== undefined;
 
   // execCommand is deprecated but still the only way to insert text that lands on the textarea's
   // own undo stack — setting value directly makes Ctrl+Z forget the edit.
@@ -109,7 +116,12 @@ export function JsonEditor({
   }
 
   return (
-    <div className={`json-editor${disabled ? ' disabled' : ''}`}>
+    <div className={`json-editor${disabled ? ' disabled' : ''}${numbered ? ' numbered' : ''}`}>
+      {numbered ? (
+        <pre ref={gutter} className="json-editor-lines" aria-hidden="true">
+          <LineNumbers count={value.split('\n').length} error={errorLine} />
+        </pre>
+      ) : null}
       <pre ref={pre} className="json-editor-hl" aria-hidden="true">
         {(value.length > HIGHLIGHT_MAX_CHARS ? [{ text: value, cls: null }] : tokenize(value)).map((tok, i) =>
           tok.cls === null ? (
@@ -124,6 +136,7 @@ export function JsonEditor({
         {'\n\n'}
       </pre>
       <textarea
+        ref={inputRef}
         id={id}
         className="json-editor-input"
         value={value}
@@ -132,6 +145,7 @@ export function JsonEditor({
         onScroll={(e) => {
           pre.current!.scrollTop = e.currentTarget.scrollTop;
           pre.current!.scrollLeft = e.currentTarget.scrollLeft;
+          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
         }}
         placeholder={placeholder}
         disabled={disabled}
@@ -143,5 +157,20 @@ export function JsonEditor({
         style={minHeight ? { minHeight } : undefined}
       />
     </div>
+  );
+}
+
+function LineNumbers({ count, error }: { count: number; error: number | null }): JSX.Element {
+  const pad = (n: number) => String(n).padStart(5);
+  const run = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => `${pad(from + i)}\n`).join('');
+  if (error === null) return <>{run(1, count)}{'\n\n'}</>;
+  return (
+    <>
+      {run(1, error - 1)}
+      <span className="json-editor-bad">{pad(error)}</span>
+      {'\n'}
+      {run(error + 1, count)}
+      {'\n\n'}
+    </>
   );
 }

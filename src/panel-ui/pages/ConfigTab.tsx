@@ -12,7 +12,7 @@ import {
   type ConfigType,
 } from '../api';
 import { SortTh, at, sortRows, useSort } from '../sort';
-import { JsonEditor } from '../json';
+import { JsonField, useJsonDoc } from '../jsonField';
 import { Luau } from '../luau';
 import { useAsync } from '../useAsync';
 import {
@@ -382,10 +382,10 @@ function EntryDialog({
   const [key, setKey] = useState(editKey ?? '');
   const [type, setType] = useState<ConfigType>(entry?.type ?? 'boolean');
   const [text, setText] = useState(() => {
-    if (!entry) return '';
-    if (entry.type === 'json') return JSON.stringify(entry.value, null, 2);
+    if (!entry || entry.type === 'json') return '';
     return String(entry.value);
   });
+  const doc = useJsonDoc(entry?.type === 'json' ? JSON.stringify(entry.value, null, 2) : '');
   const [bool, setBool] = useState(entry?.type === 'boolean' ? entry.value === true : true);
   const [description, setDescription] = useState(entry?.description ?? '');
   const [busy, setBusy] = useState(false);
@@ -401,28 +401,32 @@ function EntryDialog({
   else if (type === 'number') {
     value = Number(text);
     if (text.trim() === '' || !Number.isFinite(value)) problem = 'Enter a number.';
-  } else {
-    try {
-      value = JSON.parse(text);
-      if (value === null || typeof value !== 'object') problem = 'JSON must be an object {…} or an array […].';
-    } catch (err) {
-      // The browser's own message says where it broke ("… at line 3 column 5"), which a bare
-      // "Not valid JSON." does not.
-      problem = text.trim() === '' ? 'Enter a JSON object or array.' : `Not valid JSON — ${errorMessage(err)}`;
-    }
+  } else problem = doc.problem;
+
+  // A click outside must not throw away what was typed; Cancel still does.
+  const dirty = type !== (entry?.type ?? 'boolean') || text !== (entry && entry.type !== 'json' ? String(entry.value) : '') || doc.edited;
+
+  /** The text carries over between types, so a string that holds JSON can become a json config. */
+  function changeType(next: ConfigType) {
+    if (next === type) return;
+    if (type === 'json') setText(doc.isEmpty ? '' : doc.toText());
+    if (next === 'json') doc.load(text);
+    setType(next);
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (problem !== null) return; // Enter in a field submits even with the button disabled
     setBusy(true);
-    await onSave(key, { type, value, description: description.trim() || undefined });
+    await onSave(key, { type, value: type === 'json' ? JSON.parse(doc.toText()) : value, description: description.trim() || undefined });
     setBusy(false);
   }
 
   return (
     <Modal
       title={editKey ? `Edit ${editKey}` : 'Add config'}
-      wide={type === 'json' || type === 'string'}
+      wide={type === 'json' ? 'json' : type === 'string'}
+      dismissable={!dirty && !busy}
       onClose={onClose}
       footer={
         <>
@@ -463,7 +467,7 @@ function EntryDialog({
           <span className="label">Type</span>
           <div className="seg" role="group" aria-label="Type" style={{ alignSelf: 'flex-start' }}>
             {TYPES.map((t) => (
-              <button key={t} type="button" className="seg-btn" aria-pressed={t === type} onClick={() => setType(t)} disabled={busy}>
+              <button key={t} type="button" className="seg-btn" aria-pressed={t === type} onClick={() => changeType(t)} disabled={busy}>
                 {t}
               </button>
             ))}
@@ -471,22 +475,11 @@ function EntryDialog({
         </div>
 
         <div className="field">
-          <div className="row">
+          {type === 'json' ? null : (
             <label className="label" htmlFor="cfg-value">
               Value
             </label>
-            <div className="spacer" />
-            {type === 'json' ? (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setText(JSON.stringify(value, null, 2))}
-                disabled={busy || problem !== null}
-              >
-                Format
-              </button>
-            ) : null}
-          </div>
+          )}
           {type === 'boolean' ? (
             <div className="seg" role="group" aria-label="Value" style={{ alignSelf: 'flex-start' }}>
               {[true, false].map((b) => (
@@ -506,13 +499,7 @@ function EntryDialog({
               disabled={busy}
             />
           ) : type === 'json' ? (
-            <JsonEditor
-              id="cfg-value"
-              value={text}
-              onChange={setText}
-              placeholder={'{\n  "sword": 120,\n  "shield": 80\n}'}
-              disabled={busy}
-            />
+            <JsonField id="cfg-value" doc={doc} disabled={busy} />
           ) : (
             <textarea
               id="cfg-value"
@@ -524,7 +511,7 @@ function EntryDialog({
               disabled={busy}
             />
           )}
-          {problem && text !== '' ? <span className="hint" style={{ color: 'var(--danger)' }}>{problem}</span> : null}
+          {problem && type !== 'json' && text !== '' ? <span className="hint" style={{ color: 'var(--danger)' }}>{problem}</span> : null}
         </div>
 
         <div className="field">

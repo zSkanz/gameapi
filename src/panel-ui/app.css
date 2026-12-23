@@ -1898,6 +1898,195 @@ dialog::backdrop {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
+/* Line numbers: a strip the text never scrolls under, and the wrong line tinted across the editor. */
+.json-editor.numbered {
+  padding-left: 3.25rem;
+}
+.json-editor.numbered .json-editor-hl {
+  left: 3.25rem;
+}
+.json-editor-lines {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: var(--sp-3) 0;
+  overflow: hidden;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+  white-space: pre;
+  color: var(--fg-subtle);
+}
+.json-editor-bad {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+  color: var(--danger);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* What is wrong with the JSON, and the way to it. */
+.json-problem {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-5));
+  z-index: 2;
+  padding: var(--sp-1) 0;
+  background: var(--bg-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
+  color: var(--danger);
+}
+.json-problem > span {
+  flex: 1;
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}
+
+/* ---- visual JSON editor ---- */
+.jt {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+.jt-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--bg-raised);
+  position: sticky;
+  top: calc(-1 * var(--sp-5));
+  z-index: 2;
+}
+.jt-bar .search {
+  flex: 1 1 160px;
+}
+.jt .input,
+.jt .select {
+  height: 30px;
+  padding: 0 var(--sp-2);
+  font-size: var(--text-xs);
+  box-shadow: none;
+}
+.jt .search .input {
+  padding-left: 32px;
+}
+.jt-body {
+  padding: var(--sp-2);
+}
+.jt-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.jt-fields .jt-fields {
+  margin: 6px 0 var(--sp-2) 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+.jt-row {
+  display: grid;
+  grid-template-columns: 24px minmax(80px, 5fr) 96px minmax(80px, 7fr) auto;
+  gap: 6px;
+  align-items: start;
+}
+.jt-row > .jt-toggle {
+  width: 24px;
+  height: 30px;
+}
+.jt-toggle svg {
+  transition: transform 0.15s var(--ease);
+}
+.jt-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.jt-index,
+.jt-count {
+  line-height: 30px;
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jt-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.jt .jt-text {
+  height: auto;
+  min-height: 30px;
+  padding: 5px var(--sp-2);
+  line-height: 18px;
+  resize: none;
+  display: block;
+}
+.jt-tools {
+  display: flex;
+}
+.jt-tools .btn-icon {
+  width: 26px;
+  height: 30px;
+}
+.jt-error {
+  grid-column: 2 / -1;
+  font-size: var(--text-2xs);
+  color: var(--danger);
+}
+.jt-empty {
+  padding: var(--sp-2) 0;
+}
+.jt-add {
+  align-self: flex-start;
+}
+.jt .pager {
+  padding: 0;
+  border: 0;
+}
+dialog.dialog-json {
+  width: min(860px, calc(100vw - 2rem));
+}
+/* The fields can run long: they scroll between a title and buttons that stay put. */
+dialog.dialog-json[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog-json > .dialog-head,
+.dialog-json > .dialog-foot,
+.dialog-json > .dialog-body > * {
+  flex: none;
+}
+.dialog-json > .dialog-body {
+  min-height: 0;
+}
+@media (max-width: 720px) {
+  .jt-row {
+    grid-template-columns: 24px minmax(0, 1fr) 104px;
+  }
+  .jt-row > .jt-value {
+    grid-column: 2;
+  }
+  .jt-row > .jt-tools {
+    justify-content: flex-end;
+  }
+  .jt-fields .jt-fields {
+    margin-left: 6px;
+    padding-left: 6px;
+  }
+}
+
 /* ---- segmented control ----
    The range picker. Deliberately NOT .tab: it sits directly under the route tab bar, and two
    underline-style controls stacked read as one confused two-row nav. This one is a pill group,
