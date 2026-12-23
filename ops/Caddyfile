@@ -10,14 +10,14 @@
 	respond @metrics 404
 
 	# 16KB everywhere except config drafts, which carry whole JSON values (the API caps a config
-	# at 1MB). Two exclusive matchers, because request_body limits stack.
+	# at 5MB). Two exclusive matchers, because request_body limits stack.
 	@configDraft path_regexp ^/v1/(panel/)?games/[^/]+/config/draft$
 	@notConfigDraft not path_regexp ^/v1/(panel/)?games/[^/]+/config/draft$
 	request_body @notConfigDraft {
 		max_size 16KB
 	}
 	request_body @configDraft {
-		max_size 1100KB
+		max_size 5200KB
 	}
 
 	encode zstd gzip

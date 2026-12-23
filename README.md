@@ -116,7 +116,7 @@ only act on members and roles ranked below you, and only grant permissions you h
 `actorId` the game server acts with full power.
 
 | `POST funnel/log` · `GET funnel` · `GET funnel/{name}` | Batched funnel steps (mirrors AnalyticsService), funnel list and conversion |
-| `GET config?knownVersion=N` | Live config values; only downloads when the version changed |
+| `GET config?knownVersion=N` | Live config values; with `&delta=1` only the keys that changed, large downloads in parts (`cursor`) |
 | `GET roblox/universes` · `roblox/users` · `roblox/groups/{id}` · … | Public Roblox data a game server cannot fetch itself (cached) |
 | `POST relay/{target}` · `POST relay/discord/{id}/{token}` | Webhook relay: queue a Discord (or any webhook) message, delivered from the API |
 | `GET relay/messages/{id}` | How a relayed message went (pending, sent, failed + reason) |

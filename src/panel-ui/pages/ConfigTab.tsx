@@ -25,6 +25,7 @@ import {
   LoadingState,
   Modal,
   Pager,
+  SearchInput,
   Spinner,
   TimeCell,
   useToast,
@@ -40,6 +41,16 @@ function preview(type: ConfigType, value: unknown): string {
   if (type === 'json') return JSON.stringify(value);
   return String(value);
 }
+
+/** What a cell shows: a value can be half a megabyte, and a table of those would freeze the page. */
+const PREVIEW_CHARS = 300;
+function shown(type: ConfigType, value: unknown): string {
+  const text = preview(type, value);
+  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
+}
+
+/** Rows per page of a table of keys. Below this there is no pager and no search box. */
+const KEYS_PAGE = 100;
 
 type RowStatus = 'new' | 'changed' | 'removed' | 'description' | null;
 
@@ -77,6 +88,8 @@ export function ConfigTab() {
   const [discardBusy, setDiscardBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [sort, onSort] = useSort<'key' | 'type' | 'value' | 'description' | 'updated'>('key', 'asc');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
 
   if (state.loading && !state.data) return <LoadingState label="Loading configs…" />;
   if (state.error && !state.data) return <ErrorState error={state.error} retry={state.reload} />;
@@ -96,6 +109,12 @@ export function ConfigTab() {
     description: (k) => (working[k] ?? s.published[k])?.description,
     updated: (k) => at((working[k] ?? s.published[k])?.updatedAt),
   });
+  const needle = query.trim().toLowerCase();
+  const found = needle
+    ? keys.filter((k) => k.toLowerCase().includes(needle) || (working[k] ?? s.published[k])?.description.toLowerCase().includes(needle))
+    : keys;
+  // A removal or a narrower search can leave the page past the end.
+  const offset = Math.min(page, Math.max(0, Math.ceil(found.length / KEYS_PAGE) - 1) * KEYS_PAGE);
 
   /** Every write goes through here: one place for the conflict message and the reload. */
   async function write(run: () => Promise<ConfigState>, done?: string): Promise<boolean> {
@@ -191,6 +210,19 @@ export function ConfigTab() {
             }
           />
         ) : (
+          <>
+          {keys.length > KEYS_PAGE ? (
+            <div className="card-body">
+              <SearchInput
+                value={query}
+                onChange={(v) => {
+                  setQuery(v);
+                  setPage(0);
+                }}
+                placeholder="Search key or description…"
+              />
+            </div>
+          ) : null}
           <TableWrap>
             <table className="table">
               <thead>
@@ -204,7 +236,7 @@ export function ConfigTab() {
                 </tr>
               </thead>
               <tbody>
-                {keys.map((key) => {
+                {found.slice(offset, offset + KEYS_PAGE).map((key) => {
                   const status = statusOf(changes[key]);
                   const entry = working[key] ?? s.published[key]!;
                   const removed = status === 'removed';
@@ -222,11 +254,11 @@ export function ConfigTab() {
                         <span className="badge badge-muted">{entry.type}</span>
                       </td>
                       <td>
-                        <span className="mono config-value" title={preview(entry.type, entry.value)}>
-                          {preview(entry.type, entry.value)}
+                        <span className="mono config-value" title={shown(entry.type, entry.value)}>
+                          {shown(entry.type, entry.value)}
                         </span>
                         {status === 'changed' && changes[key]!.before ? (
-                          <div className="hint mono config-was">was {preview(changes[key]!.before!.type, changes[key]!.before!.value)}</div>
+                          <div className="hint mono config-was">was {shown(changes[key]!.before!.type, changes[key]!.before!.value)}</div>
                         ) : null}
                       </td>
                       <td className="hint">{entry.description || '—'}</td>
@@ -260,6 +292,8 @@ export function ConfigTab() {
               </tbody>
             </table>
           </TableWrap>
+          {keys.length > KEYS_PAGE ? <Pager total={found.length} limit={KEYS_PAGE} offset={offset} onOffset={setPage} /> : null}
+          </>
         )}
       </div>
 
@@ -514,12 +548,14 @@ function EntryDialog({
 
 function ChangeList({ changes }: { changes: Record<string, ConfigChange> }) {
   const [sort, onSort] = useSort<'key' | 'before' | 'after'>('key', 'asc');
+  const [page, setPage] = useState(0);
   const rows = sortRows(Object.entries(changes), sort, {
     key: ([key]) => key,
     before: ([, c]) => (c.before ? preview(c.before.type, c.before.value) : null),
     after: ([, c]) => (c.after ? preview(c.after.type, c.after.value) : null),
   });
   return (
+    <>
     <TableWrap>
       <table className="table">
         <thead>
@@ -530,19 +566,21 @@ function ChangeList({ changes }: { changes: Record<string, ConfigChange> }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map(([key, c]) => (
+          {rows.slice(page, page + KEYS_PAGE).map(([key, c]) => (
             <tr key={key}>
               <td>
                 <span className="cell-key">{key}</span>
                 {c.descriptionOnly ? <span className="badge badge-muted" style={{ marginLeft: 8 }}>description</span> : null}
               </td>
-              <td className="mono config-value">{c.before ? preview(c.before.type, c.before.value) : <span className="hint">—</span>}</td>
-              <td className="mono config-value">{c.after ? preview(c.after.type, c.after.value) : <span className="hint">removed</span>}</td>
+              <td className="mono config-value">{c.before ? shown(c.before.type, c.before.value) : <span className="hint">—</span>}</td>
+              <td className="mono config-value">{c.after ? shown(c.after.type, c.after.value) : <span className="hint">removed</span>}</td>
             </tr>
           ))}
         </tbody>
       </table>
     </TableWrap>
+    {rows.length > KEYS_PAGE ? <Pager total={rows.length} limit={KEYS_PAGE} offset={page} onOffset={setPage} /> : null}
+    </>
   );
 }
 
@@ -702,7 +740,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameApi = require(ServerScriptService.GameApiClient)
 
 local api = GameApi.new({
-\tbaseUrl = "${window.location.origin}/v1",
+\tbaseUrl = "${window.location.origin}",
 \tapiKey = "gk_xxxxxxxxxxxx.<secret>", -- needs the config:read scope
 \tgameId = "${gameId}",
 })
@@ -734,7 +772,7 @@ end)
     <CollapsibleCard title="Use it in your game" actions={<CopyButton value={code} label="Copy script" />}>
       <div className="hint">
         The Luau client checks for a new version every 15 seconds (<span className="mono">configPollSeconds</span>) and
-        downloads the config only when it changed.
+        downloads only the configs that changed. A config can have up to 5,000 keys and 5 MB in total, 500,000 characters per key.
       </div>
       <Luau code={code} />
     </CollapsibleCard>

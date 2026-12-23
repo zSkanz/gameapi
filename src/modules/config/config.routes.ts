@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ok } from '../../core/http/envelope';
 import { parseBody } from '../../core/http/schemas';
@@ -33,7 +33,12 @@ const PublishBody = z
   .strict();
 
 const DraftRevision = z.object({ draftRevision: revision });
-const ValuesQuery = z.object({ knownVersion: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() });
+const ValuesQuery = z.object({
+  knownVersion: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  /** Answer with only what changed since knownVersion, in parts. Clients from before this never send it. */
+  delta: z.literal('1').optional(),
+  cursor: z.string().max(200).optional(),
+});
 const PageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
   offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
@@ -44,7 +49,7 @@ const WRITE_BODY_LIMIT = CONFIG_LIMITS.maxTotalBytes + 64_000;
 
 /**
  * Config writes per game per minute, across every key and panel user. A person or a tool editing a
- * config makes a handful; each write can be a megabyte held under a row lock and a pool connection,
+ * config makes a handful; each write can be megabytes held under a row lock and a pool connection,
  * so the request limiter's thousands-per-minute budget (sized for game traffic) is far too loose.
  */
 const WRITES_PER_GAME_PER_MIN = 60;
@@ -70,6 +75,13 @@ export interface ConfigAccess {
 
 const ENTRY_EXAMPLE = { type: 'number', value: 500, description: 'Boss health in the Halloween dungeon' };
 
+function sendEntries(req: FastifyRequest, reply: FastifyReply, head: Record<string, unknown>, entriesJson: string): string {
+  // The values were serialized once per version; splice them in rather than re-encode megabytes.
+  const meta = JSON.stringify(ok(null, req.id).meta);
+  reply.type('application/json; charset=utf-8');
+  return `{"ok":true,"data":${JSON.stringify(head).slice(0, -1)},"entries":${entriesJson}},"meta":${meta}}`;
+}
+
 /**
  * Live configs. Registered twice, from this one definition: for API keys at
  * /v1/games/:gameId/config (config:read to read values; config:write for everything else) and
@@ -92,8 +104,8 @@ export function registerConfigRoutes(app: FastifyInstance, repo: ConfigRepositor
     await app.rateLimit(`cfgw:game:${gameId}`, WRITES_PER_GAME_PER_MIN);
   };
   // Mounted as preParsing, not preHandler: Fastify parses the body between the two, and a draft body
-  // may be a megabyte. Refusing a key without config:write (or over the write limit) before that
-  // parse keeps a leaked read-only key from buying a megabyte of JSON.parse per request.
+  // may be megabytes. Refusing a key without config:write (or over the write limit) before that
+  // parse keeps a leaked read-only key from buying megabytes of JSON.parse per request.
   const write = [...access.write, writeLimit];
 
   const view = (s: ConfigState): ConfigState => ({
@@ -112,7 +124,11 @@ export function registerConfigRoutes(app: FastifyInstance, repo: ConfigRepositor
         docs(
           'The published config as plain values — what a game reads. Pass ?knownVersion=<version you have> and an ' +
             'unchanged config answers { version, changed: false } without the entries, so polling is cheap. Version 0 ' +
-            'means nothing has been published yet. Polls are metered separately from other calls on the key.',
+            'means nothing has been published yet. Polls are metered separately from other calls on the key. ' +
+            'Add &delta=1 to receive only the keys that changed: entries holds new values, removed the keys that are gone, ' +
+            'and since the version they apply to (0 = the whole config, replace everything). When cursor is not null there ' +
+            'is more: call again with ?cursor=<cursor> until it is null, then apply all parts at once. Every part belongs ' +
+            'to the same version; a 410 CONFIG_VERSION_GONE means start again without a cursor.',
           {
             exampleQuery: '?knownVersion=0',
             responseExample: {
@@ -129,14 +145,17 @@ export function registerConfigRoutes(app: FastifyInstance, repo: ConfigRepositor
     },
     async (req, reply) => {
       const { gameId } = GameParams.parse(req.params);
-      const { knownVersion } = parseBody(ValuesQuery, req.query);
+      const { knownVersion, delta, cursor } = parseBody(ValuesQuery, req.query);
+      if (delta !== undefined || cursor !== undefined) {
+        const { version, page } =
+          cursor !== undefined ? { version: 0, page: await repo.syncNext(gameId, cursor) } : await repo.sync(gameId, knownVersion ?? 0);
+        if (page === null) return ok({ version, changed: false }, req.id);
+        const { entriesJson, ...rest } = page;
+        return sendEntries(req, reply, { changed: true, ...rest }, entriesJson);
+      }
       const v = await repo.values(gameId, knownVersion ?? 0);
       if (knownVersion !== undefined && knownVersion === v.version) return ok({ version: v.version, changed: false }, req.id);
-      // The entries were serialized once per version; splice them in rather than re-encode a megabyte.
-      const head = JSON.stringify({ version: v.version, changed: true, publishedAt: v.publishedAt });
-      const meta = JSON.stringify(ok(null, req.id).meta);
-      reply.type('application/json; charset=utf-8');
-      return `{"ok":true,"data":${head.slice(0, -1)},"entries":${v.entriesJson}},"meta":${meta}}`;
+      return sendEntries(req, reply, { version: v.version, changed: true, publishedAt: v.publishedAt }, v.entriesJson);
     },
   );
 

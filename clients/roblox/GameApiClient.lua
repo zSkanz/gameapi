@@ -181,6 +181,7 @@ type FunnelBucket = { kind: string, steps: { [number]: string }, maxStep: number
 -- Shared by every config snapshot of one client: the latest published version and test overrides.
 type ConfigState = {
 	loaded: boolean,
+	firstLoad: { done: boolean, err: any }?, -- the download every script asking at startup waits for
 	polling: boolean,
 	version: number,
 	values: { [string]: any },
@@ -194,6 +195,7 @@ const FUNNEL_FLUSH_SIZE = 100 -- the server's per-request batch cap
 const FUNNEL_FLUSH_SECONDS = 20
 const CONFIG_POLL_SECONDS = 15 -- a changed config reaches a server within this, plus the publish
 const CONFIG_POLL_MIN_SECONDS = 5
+const CONFIG_DOWNLOAD_ROUNDS = 3 -- times one check may start over when the version it was downloading is gone
 const STATUS_POLL_SECONDS = 60
 const STATUS_POLL_MIN_SECONDS = 15
 const STATUS_RECHECK_SECONDS = 5 -- one failed check is asked again this soon before anything is turned off
@@ -434,7 +436,8 @@ function GameApi.new(config: Config): GameApi
 	assert(config.gameId ~= nil and config.gameId ~= "", "GameApi: gameId is required")
 	assert(config.apiKey ~= nil, "GameApi: apiKey is required")
 	const self = {
-		_baseUrl = (string.gsub(config.baseUrl, "/+$", "")),
+		-- The panel's older examples ended in /v1, which _request adds itself: accept both.
+		_baseUrl = (string.gsub(string.gsub(config.baseUrl, "/+$", ""), "/v1$", "")),
 		_apiKey = config.apiKey,
 		_gameId = config.gameId,
 		_maxAttempts = config.maxAttempts or 5,
@@ -450,6 +453,7 @@ function GameApi.new(config: Config): GameApi
 		_images = {},
 		_config = {
 			loaded = false,
+			firstLoad = nil,
 			polling = false,
 			version = 0,
 			values = {},
@@ -548,7 +552,10 @@ function GameApi._request(
 			status = response.StatusCode,
 			details = if err then err.details else nil,
 		}
-		const retriable = RETRIABLE_STATUS[response.StatusCode] or (err ~= nil and RETRIABLE_CODES[err.code])
+		const retriable = RETRIABLE_STATUS[response.StatusCode]
+			or (err ~= nil and RETRIABLE_CODES[err.code])
+			-- A 200 whose body does not decode was cut short on the way. Asking again is safe for a read.
+			or (method == "GET" and response.StatusCode == 200 and envelope == nil)
 		if not retriable or attempt == attempts then
 			break
 		end
@@ -1103,20 +1110,122 @@ end
 -- ── Live configs ───────────────────────────────────────────────────────────────
 -- Values changed from the panel without republishing: flags, prices, drop rates. One
 -- background check per server every configPollSeconds (backing off while the API fails),
--- downloading only when the version changed. Needs a key with config:read.
+-- downloading only the keys that changed. Needs a key with config:read.
+
+-- Everything this server is missing, or nil if it is up to date. The API sends only the keys that
+-- changed since `known`, in several parts when they are large; nothing is applied until every part
+-- of ONE version is here, so a game never sees half of a publish.
+function GameApi._downloadConfig(self: GameApi, known: number, attempts: number?): any?
+	for round = 1, CONFIG_DOWNLOAD_ROUNDS do
+		const first = self:_request("GET", `/config?delta=1&knownVersion={string.format("%d", known)}`, nil, nil, attempts)
+		if not first.changed then
+			return nil
+		end
+
+		const update = {
+			version = first.version,
+			-- An API from before partial updates answers without `since`: that is the whole config.
+			since = first.since or 0,
+			keyCount = first.keyCount,
+			entries = first.entries or {},
+			removed = first.removed or {},
+		}
+		local cursor = first.cursor
+		local restart = false
+		while cursor do
+			-- The normal retries here even when polling: losing one part should not cost all the others.
+			const ok, part = pcall(self._request, self, "GET", `/config?cursor={encodeKey(cursor)}`, nil, nil, nil)
+			if not ok then
+				if type(part) == "table" and part.status == 410 and round < CONFIG_DOWNLOAD_ROUNDS then
+					restart = true
+					break
+				end
+				error(part, 0)
+			end
+			if part.since == nil then
+				-- That same older API: it ignored the cursor and sent a whole config of its own.
+				return { version = part.version, since = 0, entries = part.entries or {}, removed = {} }
+			end
+			if part.version ~= update.version or part.since ~= update.since then
+				restart = true
+				break
+			end
+			for key, value in part.entries do
+				update.entries[key] = value
+			end
+			table.move(part.removed, 1, #part.removed, #update.removed + 1, update.removed)
+			cursor = part.cursor
+		end
+		if not restart then
+			return update
+		end
+	end
+	error({ code = "CONFIG_CHANGING", message = "the config kept changing during the download", status = 0 }, 0)
+end
 
 -- One attempt when polling: the loop itself is the retry.
 function GameApi._loadConfig(self: GameApi, attempts: number?): boolean
 	const state = self._config
-	const data = self:_request("GET", `/config?knownVersion={string.format("%d", state.version)}`, nil, nil, attempts)
-	state.loaded = true
-	-- Only ever forward: another API worker can briefly answer one version behind.
-	if data.changed and data.version > state.version then
-		state.version = data.version
-		state.values = data.entries or {}
-		return true
+	local known = state.version
+	while true do
+		const update = self:_downloadConfig(known, attempts)
+		-- Only ever forward: another API worker can briefly answer one version behind.
+		if update == nil or update.version <= state.version then
+			state.loaded = true
+			return false
+		end
+
+		-- Built aside and swapped in with no yield in between.
+		local values = update.entries
+		if update.since > 0 then
+			values = if update.since == state.version then table.clone(state.values) else {}
+			for key, value in update.entries do
+				values[key] = value
+			end
+			for _, key in update.removed do
+				values[key] = nil
+			end
+		end
+		local count = 0
+		for _ in values do
+			count += 1
+		end
+		if update.keyCount == nil or count == update.keyCount then
+			state.loaded = true
+			state.version = update.version
+			state.values = values
+			return true
+		end
+		-- The result does not add up to the published version: never apply it. Take the whole config.
+		if known == 0 then
+			error({ code = "CONFIG_INCOMPLETE", message = "the downloaded config is missing keys", status = 0 }, 0)
+		end
+		known = 0
 	end
-	return false
+end
+
+-- Scripts that ask at the same time share one download, and its error if it fails.
+function GameApi._firstLoad(self: GameApi)
+	const state = self._config
+	const running = state.firstLoad
+	if running ~= nil then
+		while not running.done do
+			task.wait()
+		end
+		if running.err ~= nil then
+			error(running.err, 0)
+		end
+		return
+	end
+	const load = { done = false, err = nil :: any }
+	state.firstLoad = load
+	const ok, err = pcall(self._loadConfig, self)
+	state.firstLoad = nil
+	load.done = true
+	if not ok then
+		load.err = err
+		error(err, 0)
+	end
 end
 
 -- The server's snapshot of the live config. Yields on the first call and raises only if the
@@ -1125,7 +1234,7 @@ end
 function GameApi.getConfigAsync(self: GameApi): ConfigSnapshot
 	const state = self._config
 	if not state.loaded then
-		self:_loadConfig()
+		self:_firstLoad()
 	end
 	if state.snapshot == nil then
 		state.snapshot = newSnapshot(state)
@@ -1148,7 +1257,8 @@ function GameApi.getConfigAsync(self: GameApi): ConfigSnapshot
 					-- Visible, but not every round: a revoked key or missing config:read should show.
 					if os.clock() - state.lastWarnAt > 300 then
 						state.lastWarnAt = os.clock()
-						warn(`[GameApi] config check failing ({state.failures} in a row), keeping version {state.version}: {result}`)
+						const why = if type(result) == "table" then `{result.code}: {result.message}` else tostring(result)
+						warn(`[GameApi] config check failing ({state.failures} in a row), keeping version {state.version}: {why}`)
 					end
 				end
 				-- Back off while failing (x2 per failure, capped at 5 minutes), with a little jitter.

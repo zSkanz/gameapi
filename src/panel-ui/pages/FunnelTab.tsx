@@ -115,7 +115,7 @@ local Players = game:GetService("Players")
 local GameApi = require(ServerScriptService.GameApiClient)
 
 local api = GameApi.new({
-\tbaseUrl = "${window.location.origin}/v1",
+\tbaseUrl = "${window.location.origin}",
 \tapiKey = "gk_xxxxxxxxxxxx.<secret>", -- API keys tab. Server-side only, never in a LocalScript.
 \tgameId = "${gameId}",
 })

@@ -1,26 +1,30 @@
 import type { Pool, PoolClient } from 'pg';
-import { Errors } from '../../core/errors/app-error';
+import { AppError, Errors } from '../../core/errors/app-error';
 
 /**
  * Live game configs. See sql/013_game_config.sql for the model.
  *
- * Limits follow Roblox's Experience Configs where they have one (100,000-character strings and
- * JSON, 1,000 keys), plus a cap on the whole config, because every game server downloads all of
- * it whenever the version changes.
+ * The limits are ours, not Roblox's. They sit above Experience Configs (1,000 keys of 100,000
+ * characters) because a game server only downloads the keys that changed, in parts (see `sync`).
+ * The cap on the whole config remains: a server holds all of it in memory, and a publish rewrites it.
  */
 export const CONFIG_LIMITS = {
-  maxKeys: 1_000,
+  maxKeys: 5_000,
   keyPattern: '^[A-Za-z][A-Za-z0-9_.-]{0,99}$',
-  maxStringLength: 100_000,
-  maxJsonLength: 100_000,
+  maxStringLength: 500_000,
+  maxJsonLength: 500_000,
   /** Deeper than any real config, shallow enough that no JSON encoder or Luau copy recurses into trouble. */
   maxJsonDepth: 32,
   maxDescriptionLength: 500,
   maxMessageLength: 500,
   /** Serialized size of the whole config. */
-  maxTotalBytes: 1_000_000,
+  maxTotalBytes: 5_000_000,
   /** Older versions are dropped past this many; a config's history is for undo, not an archive. */
   keepRevisions: 200,
+  /** Past this many stored bytes (as Postgres compresses them) old versions go sooner than that... */
+  keepRevisionBytes: 100_000_000,
+  /** ...but never the newest ones. */
+  minRevisions: 20,
 } as const;
 
 const KEY_REGEX = new RegExp(CONFIG_LIMITS.keyPattern);
@@ -202,11 +206,6 @@ export function diffEntries(before: ConfigEntries, after: ConfigEntries): Record
   return out;
 }
 
-/** The values a game reads: `{ key: value }`, no types or metadata. */
-export function valuesOf(entries: ConfigEntries): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(entries).map(([k, e]) => [k, e.value]));
-}
-
 // ---------------------------------------------------------------- persistence
 
 export interface ConfigState {
@@ -222,15 +221,105 @@ export interface ConfigState {
   changes: Record<string, EntryChange>;
 }
 
-export interface PublishedValues {
+/**
+ * One published version, each value already serialized. Every server downloads what changed after a
+ * publish, and encoding megabytes per request would put that cost on the event loop thousands of times.
+ */
+export class PublishedValues {
+  /** Sorted by key, so a cursor means the same place on every replica. */
+  readonly keys: readonly string[];
+  /** Rough size in memory, for the cache's budget. */
+  readonly size: number;
+  /** Changed keys since an older version, or null when that history is incomplete. Same for every caller. */
+  readonly changedSince = new Map<number, Promise<string[] | null>>();
+  private readonly json = new Map<string, string>();
+  private whole: string | undefined;
+
+  constructor(
+    readonly version: number,
+    readonly publishedAt: string | null,
+    entries: ConfigEntries,
+  ) {
+    this.keys = Object.keys(entries).sort();
+    let size = 200;
+    for (const key of this.keys) {
+      const text = JSON.stringify(entries[key]!.value);
+      this.json.set(key, text);
+      size += key.length + text.length;
+    }
+    this.size = size;
+  }
+
+  /** The serialized value of one key, or undefined when this version does not have it. */
+  valueJson(key: string): string | undefined {
+    return this.json.get(key);
+  }
+
+  /** `{ key: value }` for every key: what a client without `delta=1` downloads. */
+  get entriesJson(): string {
+    this.whole ??= `{${this.keys.map((k) => `${JSON.stringify(k)}:${this.json.get(k)!}`).join(',')}}`;
+    return this.whole;
+  }
+}
+
+/** One part of what a game server is missing. */
+export interface SyncPage {
   version: number;
   publishedAt: string | null;
-  /**
-   * The entries already serialized. Every server downloads the whole config once per publish, and
-   * encoding up to a megabyte per request would put that cost on the event loop thousands of times.
-   */
+  /** The version these changes apply on top of. 0: this is the whole config, replace everything. */
+  since: number;
   entriesJson: string;
+  removed: string[];
+  /** How many keys the finished version has, so a client can check what it assembled. */
+  keyCount: number;
+  /** Send back to get the next part; null on the last one. */
+  cursor: string | null;
 }
+
+/** Split where a part gets this big: a few parts for a full config, one for nearly every publish. */
+export const SYNC_PART_BYTES = 500_000;
+/** Further behind than this a server takes the whole config: reading that many diffs costs more. */
+export const SYNC_MAX_BEHIND = 20;
+/** A download that started this many publishes ago can still finish; an older one starts over. */
+const SYNC_KEEP_VERSIONS = 5;
+
+/**
+ * Lay out one part. `changed` is the keys to send, sorted (null = all of them); a key the version no
+ * longer has goes to `removed`. Always makes progress: a value above the budget travels alone.
+ */
+export function buildPage(v: PublishedValues, since: number, changed: readonly string[] | null, after: string | null, budget = SYNC_PART_BYTES): SyncPage {
+  const keys = changed ?? v.keys;
+  const parts: string[] = [];
+  const removed: string[] = [];
+  let bytes = 0;
+  let last: string | null = null;
+  let cursor: string | null = null;
+  for (const key of keys) {
+    if (after !== null && key <= after) continue;
+    const json = v.valueJson(key);
+    const size = key.length + 4 + (json === undefined ? 0 : Buffer.byteLength(json));
+    if (last !== null && bytes + size > budget) {
+      cursor = `${v.version}.${since}.${last}`;
+      break;
+    }
+    if (json === undefined) removed.push(key);
+    else parts.push(`${JSON.stringify(key)}:${json}`);
+    bytes += size;
+    last = key;
+  }
+  return { version: v.version, publishedAt: v.publishedAt, since, entriesJson: `{${parts.join(',')}}`, removed, keyCount: v.keys.length, cursor };
+}
+
+/** The version, base and last key a cursor stands for. Clients only hand it back, but it is still input. */
+export function parseCursor(cursor: string): { version: number; since: number; after: string } {
+  const m = /^(\d{1,15})\.(\d{1,15})\.(.+)$/.exec(cursor);
+  if (!m || !KEY_REGEX.test(m[3]!) || Number(m[2]) >= Number(m[1])) throw Errors.validation('Invalid config cursor.');
+  return { version: Number(m[1]), since: Number(m[2]), after: m[3]! };
+}
+
+/** 410: the version being downloaded in parts is gone. Mixing versions is never the answer; start over. */
+const versionGone = (version: number) =>
+  new AppError('CONFIG_VERSION_GONE', 410, `Config version ${version} can no longer be downloaded. Start again without a cursor.`, { details: { version } });
 
 /** A version in the history list: which keys changed, not their values (those can be megabytes). */
 export interface RevisionSummary {
@@ -258,10 +347,35 @@ const NEWER_VERSION_MIN_AGE_MS = 1_000;
 /** A draft write waits at most this long for another writer's row lock, rather than holding a pool slot. */
 const LOCK_TIMEOUT = '3s';
 
-interface ValuesCache {
-  entries: Map<string, { at: number; value: PublishedValues }>;
+/** Published configs kept in memory per process. The least recently loaded game goes first. */
+const VALUES_CACHE_MAX_SIZE = 128_000_000;
+/** Older versions kept, across games, for downloads a publish interrupted. */
+const OLD_VERSIONS_CACHED = 6;
+
+class ValuesCache {
+  readonly entries = new Map<string, { at: number; value: PublishedValues }>();
   /** Concurrent misses for the same game share one query. */
-  inflight: Map<string, Promise<PublishedValues>>;
+  readonly inflight = new Map<string, Promise<PublishedValues>>();
+  /** "<gameId>:<version>" -> a version that is no longer the current one. */
+  readonly old = new Map<string, Promise<PublishedValues | null>>();
+  private size = 0;
+
+  remember(gameId: string, value: PublishedValues): void {
+    this.forget(gameId);
+    this.entries.set(gameId, { at: Date.now(), value });
+    this.size += value.size;
+    for (const oldest of this.entries.keys()) {
+      if (this.size <= VALUES_CACHE_MAX_SIZE || oldest === gameId) break;
+      this.forget(oldest);
+    }
+  }
+
+  forget(gameId: string): void {
+    const hit = this.entries.get(gameId);
+    if (!hit) return;
+    this.size -= hit.value.size;
+    this.entries.delete(gameId);
+  }
 }
 
 /**
@@ -275,7 +389,7 @@ export class ConfigRepository {
 
   constructor(private readonly pg: Pool) {
     let cache = cachesByPool.get(pg);
-    if (!cache) cachesByPool.set(pg, (cache = { entries: new Map(), inflight: new Map() }));
+    if (!cache) cachesByPool.set(pg, (cache = new ValuesCache()));
     this.cache = cache;
   }
 
@@ -294,32 +408,109 @@ export class ConfigRepository {
     const pending = this.cache.inflight.get(gameId);
     if (pending) return pending;
 
+    return this.load(gameId);
+  }
+
+  /** Read the current version from the database, sharing one query between concurrent callers. */
+  private load(gameId: string): Promise<PublishedValues> {
+    const hit = this.cache.entries.get(gameId);
     const load = (async () => {
-      // An expired entry is usually still current: ask for the version alone, and pull the (up to a
-      // megabyte) published document only when it moved. Every publish bumps the version.
+      // An expired entry is usually still current: ask for the version alone, and pull the (up to
+      // megabytes) published document only when it moved. Every publish bumps the version.
       if (hit) {
         const v = await this.pg.query(`SELECT version FROM game_config WHERE game_id = $1`, [gameId]);
         if (Number(v.rows[0]?.version ?? 0) === hit.value.version) {
-          this.cache.entries.set(gameId, { at: Date.now(), value: hit.value });
+          this.cache.remember(gameId, hit.value);
           return hit.value;
         }
       }
       const r = await this.pg.query(`SELECT version, published, published_at FROM game_config WHERE game_id = $1`, [gameId]);
       const row = r.rows[0];
-      const value: PublishedValues = row
-        ? { version: Number(row.version), publishedAt: iso(row.published_at), entriesJson: JSON.stringify(valuesOf(row.published as ConfigEntries)) }
-        : { version: 0, publishedAt: null, entriesJson: '{}' };
-      if (this.cache.entries.size > 10_000) this.cache.entries.clear(); // bounded; game ids are checked against keys, but stay safe
-      this.cache.entries.set(gameId, { at: Date.now(), value });
+      const value = row
+        ? new PublishedValues(Number(row.version), iso(row.published_at), row.published as ConfigEntries)
+        : new PublishedValues(0, null, {});
+      this.cache.remember(gameId, value);
       return value;
     })().finally(() => this.cache.inflight.delete(gameId));
     this.cache.inflight.set(gameId, load);
     return load;
   }
 
+  /**
+   * What a server holding `known` is missing: the changed keys, or the whole config when the history
+   * between the two versions is not complete (a new server, one far behind, a data reset). Null when
+   * it is up to date, or ahead of this process, which happens for a moment after a publish elsewhere.
+   */
+  async sync(gameId: string, known: number): Promise<{ version: number; page: SyncPage | null }> {
+    const v = await this.values(gameId, known);
+    if (known >= v.version) return { version: v.version, page: null };
+    const changed = known > 0 ? await this.changedKeys(gameId, known, v) : null;
+    return { version: v.version, page: buildPage(v, changed === null ? 0 : known, changed, null) };
+  }
+
+  /**
+   * The next part of a download, always of the version it started with even if another was published
+   * meanwhile, and always on the same base. Whatever can no longer be answered exactly is a 410.
+   */
+  async syncNext(gameId: string, cursor: string): Promise<SyncPage> {
+    const { version, since, after } = parseCursor(cursor);
+    const v = await this.valuesAt(gameId, version);
+    if (v === null) throw versionGone(version);
+    const changed = since > 0 ? await this.changedKeys(gameId, since, v) : null;
+    if (since > 0 && changed === null) throw versionGone(version);
+    return buildPage(v, since, changed, after);
+  }
+
+  /** One exact version: the current one, or one of the few before it. Null if it cannot be had. */
+  private async valuesAt(gameId: string, version: number): Promise<PublishedValues | null> {
+    let current = await this.values(gameId, version);
+    // The part came to a process that has not seen this version yet: look now instead of failing. Twice
+    // at most, because the first look may join a query that started before the publish.
+    for (let i = 0; i < 2 && current.version < version; i++) current = await (this.cache.inflight.get(gameId) ?? this.load(gameId));
+    if (current.version === version) return current;
+    // The version is the caller's to choose, so only recent ones are worth megabytes of loading.
+    if (current.version < version || current.version - version > SYNC_KEEP_VERSIONS) return null;
+
+    const id = `${gameId}:${version}`;
+    const cached = this.cache.old.get(id);
+    if (cached) return cached;
+    const load = this.pg
+      .query(`SELECT entries, published_at FROM game_config_revision WHERE game_id = $1 AND version = $2`, [gameId, version])
+      .then((r) => (r.rows[0] ? new PublishedValues(version, iso(r.rows[0].published_at), r.rows[0].entries as ConfigEntries) : null));
+    this.cache.old.set(id, load);
+    load.catch(() => this.cache.old.delete(id));
+    for (const oldest of this.cache.old.keys()) {
+      if (this.cache.old.size <= OLD_VERSIONS_CACHED) break;
+      this.cache.old.delete(oldest);
+    }
+    return load;
+  }
+
+  /**
+   * Keys whose value moved between `since` and `v`, sorted, or null when the history has a hole. Every
+   * publish writes one revision row; a data reset moves the version without one, so counting the rows
+   * is what tells "nothing else changed" from "we do not know".
+   */
+  private changedKeys(gameId: string, since: number, v: PublishedValues): Promise<string[] | null> {
+    const behind = v.version - since;
+    if (behind > SYNC_MAX_BEHIND) return Promise.resolve(null);
+    const cached = v.changedSince.get(since);
+    if (cached) return cached;
+    const load = this.pg
+      .query(
+        `SELECT ARRAY(SELECT e.key FROM jsonb_each(r.changes) e WHERE NOT e.value ? 'descriptionOnly') AS keys
+         FROM game_config_revision r WHERE r.game_id = $1 AND r.version > $2 AND r.version <= $3`,
+        [gameId, since, v.version],
+      )
+      .then((r) => (r.rows.length === behind ? [...new Set(r.rows.flatMap((row) => row.keys as string[]))].sort() : null));
+    v.changedSince.set(since, load);
+    load.catch(() => v.changedSince.delete(since));
+    return load;
+  }
+
   /** Drop the cached values after the row was changed elsewhere (a data reset). */
   forget(gameId: string): void {
-    this.cache.entries.delete(gameId);
+    this.cache.forget(gameId);
   }
 
   async state(gameId: string): Promise<ConfigState> {
@@ -398,11 +589,19 @@ export class ConfigRepository {
          RETURNING *`,
         [gameId, version, JSON.stringify(next), now, actor],
       );
-      await c.query(`DELETE FROM game_config_revision WHERE game_id = $1 AND version <= $2`, [gameId, version - CONFIG_LIMITS.keepRevisions]);
+      await c.query(
+        // pg_column_size reads the stored size without decompressing the documents.
+        `DELETE FROM game_config_revision d
+         USING (SELECT version, sum(pg_column_size(entries) + pg_column_size(changes)) OVER (ORDER BY version DESC) AS bytes
+                FROM game_config_revision WHERE game_id = $1) s
+         WHERE d.game_id = $1 AND d.version = s.version
+           AND (d.version <= $2::bigint - $3::int OR (s.bytes > $4::bigint AND d.version <= $2::bigint - $5::int))`,
+        [gameId, version, CONFIG_LIMITS.keepRevisions, CONFIG_LIMITS.keepRevisionBytes, CONFIG_LIMITS.minRevisions],
+      );
       return { version, state: toState(u.rows[0]) };
     });
     // After COMMIT: cleared inside the transaction, a read in between would re-cache the old version.
-    this.cache.entries.delete(gameId);
+    this.cache.forget(gameId);
     return out;
   }
 

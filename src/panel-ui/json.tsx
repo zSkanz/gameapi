@@ -47,6 +47,9 @@ export function tokenizeJson(code: string): JsonToken[] {
   return out;
 }
 
+/** Past this the coloured spans (tens of thousands, rebuilt per keystroke) make typing lag: plain text. */
+const HIGHLIGHT_MAX_CHARS = 100_000;
+
 export function JsonEditor({
   id,
   value,
@@ -97,7 +100,7 @@ export function JsonEditor({
   return (
     <div className={`json-editor${disabled ? ' disabled' : ''}`}>
       <pre ref={pre} className="json-editor-hl" aria-hidden="true">
-        {tokenize(value).map((tok, i) =>
+        {(value.length > HIGHLIGHT_MAX_CHARS ? [{ text: value, cls: null }] : tokenize(value)).map((tok, i) =>
           tok.cls === null ? (
             tok.text
           ) : (

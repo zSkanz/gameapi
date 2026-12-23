@@ -5,7 +5,6 @@ import {
   applyPatch,
   diffEntries,
   validateEntry,
-  valuesOf,
   type ConfigEntries,
 } from '../../src/modules/config/config.repository';
 import { DraftBody } from '../../src/modules/config/config.routes';
@@ -75,7 +74,7 @@ describe('applyPatch', () => {
 
   it('refuses a config past the key count', () => {
     const many = Object.fromEntries(Array.from({ length: CONFIG_LIMITS.maxKeys + 1 }, (_, i) => [`k${i}`, { type: 'boolean' as const, value: true }]));
-    expect(() => applyPatch({}, many)).toThrow(/at most 1,000 configs/);
+    expect(() => applyPatch({}, many)).toThrow(/at most 5,000 configs/);
   });
 });
 
@@ -148,12 +147,6 @@ describe('found by the audit', () => {
       ok = next;
     }
     expect(() => validateEntry('d', { type: 'json', value: okRoot })).not.toThrow();
-  });
-});
-
-describe('what a game reads', () => {
-  it('is just key -> value', () => {
-    expect(valuesOf(published)).toEqual({ bossHealth: 300, halloween: false });
   });
 });
 
