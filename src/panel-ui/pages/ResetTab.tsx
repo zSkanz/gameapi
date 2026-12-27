@@ -86,7 +86,7 @@ function ResetContent() {
     <div className="stack">
       <Alert kind="info">
         Pick what to erase, for example before the official launch. A backup is saved first and kept for {info.data?.backupDays ?? 30} days.
-        API keys, scripts, webhooks, the Discord bot, people and settings are never touched. Best done with no servers running: open servers keep writing new data.
+        API keys, scripts, webhooks, people and settings are never touched. Best done with no servers running: open servers keep writing new data.
       </Alert>
 
       {running ? (

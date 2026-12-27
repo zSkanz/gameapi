@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import {
   Activity,
-  Bot,
   Boxes,
   Code2,
   Eraser,
@@ -71,7 +70,6 @@ export function gameSections(g: Game): GameSectionGroup[] {
     {
       label: 'Integrations',
       items: [
-        can.manage && { to: 'discord', label: 'Discord bot', icon: <Bot size={size} /> },
         { to: 'webhook', label: 'Discord log', icon: <MessageSquare size={size} /> },
         can.relay && { to: 'relay', label: 'Webhook relay', icon: <Send size={size} /> },
         { to: 'roblox', label: 'Roblox', icon: <Gamepad2 size={size} /> },

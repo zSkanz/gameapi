@@ -30,15 +30,13 @@ describe('migrations', () => {
       'modules/images/sql/020_images.sql',
       'modules/groups/sql/021_group_leaderboards.sql',
       'modules/scripts/sql/022_scripts.sql',
-      'modules/discord/sql/023_discord_bot.sql',
-      'modules/discord/sql/024_discord_bot_access.sql',
       'modules/images/sql/025_image_expiry.sql',
-      'modules/discord/sql/026_discord_bot_language.sql',
       'modules/relay/sql/027_webhook_relay.sql',
       'modules/status/sql/028_feature_switch.sql',
       'modules/panel/sql/029_game_reset.sql',
       'modules/funnel/sql/030_funnel_platform.sql',
       'modules/events/sql/032_game_event.sql',
+      'core/db/sql/033_drop_discord_bot.sql',
     ]);
   });
 

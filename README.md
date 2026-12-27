@@ -165,7 +165,7 @@ Substring search uses the `pg_trgm` extension, which the migration creates.
 launch: groups, RAP, sales, stock, serials, funnels, events, images, script data, config. Only a project
 owner can, by typing the game name, and no API key ever reaches it. Every erased row goes to a
 backup in the same statement (`game_reset_row`), restorable from the tab for 30 days; a restore
-replaces the current data, which is backed up first. Keys, scripts, webhooks, bots, people and
+replaces the current data, which is backed up first. Keys, scripts, webhooks, people and
 settings are never touched. It runs in the background, in batches, so the API keeps answering.
 
 Responses always use `{ ok, data | error, meta }`; errors carry a stable `error.code`, and

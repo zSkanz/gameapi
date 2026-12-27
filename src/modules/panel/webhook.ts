@@ -476,23 +476,6 @@ export function describeAction(ctx: ActionContext): Described | null {
   }
   if (r.includes('/relay/')) return null; // tests, retries and sends: the relay's own list shows them
 
-  // ---- discord bot ----
-  if (/\/discord-bot\/?$/.test(r) && m === 'PUT') {
-    // Never print the body: it may hold the bot token.
-    const created = res.created === true;
-    return D({
-      emoji: '🤖', title: created ? 'Discord bot linked' : 'Discord bot updated', category: 'Discord bot', tab: 'discord', colour: created ? COLOUR.create : COLOUR.edit,
-      text: `${created ? 'linked a Discord bot to' : 'updated the Discord bot of'} this game`,
-      fields: [f('Application', code(res.applicationId)), f('Enabled', res.enabled ? 'Yes' : 'No'), f('Custom commands', n(Array.isArray(res.commands) ? res.commands.length : 0))],
-    });
-  }
-  if (/\/discord-bot\/?$/.test(r) && m === 'DELETE') {
-    return D({ emoji: '🤖', title: 'Discord bot unlinked', category: 'Discord bot', tab: 'discord', colour: COLOUR.danger, text: 'unlinked the Discord bot of this game', fields: [] });
-  }
-  if (r.endsWith('/discord-bot/sync')) {
-    return D({ emoji: '🔄', title: 'Discord commands registered', category: 'Discord bot', tab: 'discord', colour: COLOUR.edit, text: 'registered the bot slash commands with Discord', fields: [f('Commands', list(res.registered), false), f('Scope', res.scope === 'guild' ? 'One server' : 'Global')] });
-  }
-
   // ---- scripts ----
   if (r.endsWith('/scripts/:scriptId') && m === 'PUT') {
     const created = res.created === true;

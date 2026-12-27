@@ -15,7 +15,7 @@ const STATUS_BADGE: Record<ImageStatus, string> = { approved: 'badge badge-ok', 
 const STATUS_LABEL: Record<ImageStatus, string> = { approved: 'Approved', pending: 'Waiting', rejected: 'Rejected' };
 
 /**
- * Image codes: a picture sent by a player (usually through a Discord bot) becomes a short code
+ * Image codes: a picture sent by a player (through a game server or any tool with an API key) becomes a short code
  * the game loads into an EditableImage. With approval on, codes work only after a review here.
  */
 export function ImagesTab() {
@@ -85,7 +85,7 @@ export function ImagesTab() {
         ) : !list.data || list.data.items.length === 0 ? (
           <EmptyState
             title={filter === 'pending' ? 'Nothing to review' : 'No images yet'}
-            msg="A picture becomes a 5-character code when your Discord bot (or a game server) sends it to POST /images. Players type the code in game to show it."
+            msg="A picture becomes a 5-character code when a game server (or any tool with an API key) sends it to POST /images. Players type the code in game to show it."
           />
         ) : (
           <>
