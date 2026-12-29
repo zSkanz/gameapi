@@ -203,6 +203,8 @@ export type DeliveryOptions = {
 -- What came of a code. "given": saved and confirmed. "already_used": this player had already received
 -- it. "later": not saved now, processDeliveries brings it back.
 export type RedeemResult = { status: "given" | "already_used" | "later", delivery: Delivery }
+-- What the redeem codes look like: one of `prefixes`, then `randomLength` characters.
+export type CodeSettings = { prefix: string, prefixes: { string }, randomLength: number }
 export type ConfirmResult = {
 	deliveryId: string,
 	result: "delivered" | "canceled" | "expired" | "waiting_for_link" | "not_found",
@@ -305,6 +307,7 @@ export type GameApi = typeof(setmetatable(
 		_events: { queue: { QueuedEvent }, sending: boolean, failing: boolean, dropped: number },
 		_config: ConfigState,
 		_images: { [string]: { at: number, image: ImageData } },
+		_codeFormat: { at: number, settings: CodeSettings }?,
 		_giving: { [string]: boolean }, -- deliveries in the hands of a `give` callback right now
 	},
 	GameApi
@@ -527,6 +530,7 @@ function GameApi.new(config: Config): GameApi
 		_platforms = {},
 		_events = { queue = {}, sending = false, failing = false, dropped = 0 },
 		_images = {},
+		_codeFormat = nil :: any,
 		_giving = {},
 		_config = {
 			loaded = false,
@@ -1234,7 +1238,47 @@ end
 --
 -- Run processDeliveries too (when a player's data loads and every minute or so): it brings back what
 -- a server redeemed and could not save.
+--
+-- Text that cannot be a code (another prefix or length: see "Redeem codes" in the panel) raises
+-- CODE_NOT_FOUND here, without a request. The format is read from the API, at most once a minute and
+-- only when some text does not match, so changing the prefix in the panel needs no change here.
+const CODE_FORMAT_SECONDS = 60
+
+const function looksLikeCode(settings: CodeSettings, typed: string): boolean
+	const bare = string.upper((string.gsub(typed, "[^%w]", "")))
+	for _, prefix in settings.prefixes do
+		if #bare == #prefix + settings.randomLength and string.sub(bare, 1, #prefix) == prefix then
+			return true
+		end
+	end
+	return false
+end
+
+-- What codes start with and how long they are. Needs "codes:redeem" or "codes:read".
+function GameApi.getCodeSettings(self: GameApi): CodeSettings
+	return self:_request("GET", "/codes/settings")
+end
+
+function GameApi._maybeCode(self: GameApi, typed: string): boolean
+	const known = self._codeFormat
+	if known and looksLikeCode(known.settings, typed) then
+		return true
+	end
+	if known and os.clock() - known.at < CODE_FORMAT_SECONDS then
+		return false
+	end
+	const ok, settings = pcall(self.getCodeSettings, self)
+	if not ok then
+		return true -- cannot tell: let the API answer
+	end
+	self._codeFormat = { at = os.clock(), settings = settings }
+	return looksLikeCode(settings, typed)
+end
+
 function GameApi.redeemCode(self: GameApi, player: Player, code: string, give: (player: Player, delivery: Delivery) -> boolean): RedeemResult
+	if not self:_maybeCode(code) then
+		error({ code = "CODE_NOT_FOUND", message = "No such code.", status = 404 } :: ApiError, 2)
+	end
 	const delivery: Delivery = self:_request("POST", "/codes/redeem", { playerId = playerIdOf(player), code = code }).delivery
 	if delivery.status ~= "pending" then
 		return { status = "already_used", delivery = delivery }

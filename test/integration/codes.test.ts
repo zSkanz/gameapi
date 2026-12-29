@@ -217,6 +217,39 @@ describe.skipIf(!DB_URL)('redeem codes', () => {
     for (const path of ['/codes/redeem', '/codes/batch', '/codes/:codeId/cancel']) expect(docs).toContain(path);
   });
 
+  it('puts the prefix of the game on new codes, and the old ones still work', async () => {
+    const S = `${C}/settings`;
+    const F = [403, 'FORBIDDEN'];
+    const plain = await create();
+    expect(await good('GET', S, game)).toEqual({ prefix: '', prefixes: [''], randomLength: 12 });
+    const put = (prefix: string) => good('PUT', S, { ...root, body: { prefix } });
+    expect(await put(' n-h ')).toEqual({ prefix: 'NH', prefixes: ['NH', ''], randomLength: 12 });
+    expect((await good('GET', S, reader)).prefix).toBe('NH');
+
+    const nh = await create({ source: 'prefix' }, 'prefix-code-1');
+    expect(nh.code).toMatch(/^NH(-[2-9A-HJKMNP-Z]{4}){3}$/);
+    expect(nh.codeHint).toBe(`${nh.code.slice(0, 7)}-****-****`);
+    expect((await batch({ quantity: 3, source: 'prefix' })).items.every((c: any) => c.code.startsWith('NH-'))).toBe(true);
+    expect((await list(`source=prefix&q=${nh.code.slice(0, 7)}`, reader)).total).toBe(1);
+    expect((await list(`source=prefix&q=${nh.code.slice(0, 9)}`, reader)).total).toBe(0);
+    expect((await list(`source=prefix&q=${nh.code}`)).total).toBe(1);
+
+    expect((await put('GIFT')).prefixes).toEqual(['GIFT', '', 'NH']);
+    expect((await create()).code).toMatch(/^GIFT-/);
+    expect((await create({ source: 'prefix' }, 'prefix-code-1')).code).toBe(nh.code);
+    await redeem(nh.code.toLowerCase(), 'pre1');
+    await redeem(plain.code, 'pre2');
+    expect(await refused(nh.code.slice(3), 'pre3')).toEqual([404, 'CODE_NOT_FOUND']);
+    await app.pg.query(`UPDATE redeem_code SET expires_at = now() WHERE code LIKE 'NH%' AND length(code) = 14`);
+    expect((await good('GET', S, game)).prefixes).toEqual(['GIFT', '']);
+
+    for (const prefix of ['A', 'ABCDEFGHI', 'ÇÃ', undefined]) expect(await fails('PUT', S, { ...root, body: { prefix } })).toEqual([400, 'VALIDATION_ERROR']);
+    for (const who of [game, service, reader]) expect(await fails('PUT', S, { ...who, body: { prefix: 'XX' } })).toEqual(F);
+    expect(await fails('GET', S, await key(['stock:read']))).toEqual(F);
+    expect((await good('GET', '/v1/games/other/codes/settings', root)).prefix).toBe('');
+    expect((await put('')).prefix).toBe('');
+  });
+
   it('works from the panel, only with a session and the role for it', async () => {
     const P = '/v1/panel/games/rc/codes';
     const signIn = async (email: string, role: string) => {

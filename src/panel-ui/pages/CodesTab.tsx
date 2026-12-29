@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Ban, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { api, newIdempotencyKey, type CodeSort, type CodeStatus, type RedeemCode, type Reward } from '../api';
+import { Ban, Plus, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
+import { api, newIdempotencyKey, type CodeSettings, type CodeSort, type CodeStatus, type RedeemCode, type Reward } from '../api';
 import { JsonBlock } from '../json';
 import { SortTh, useSort } from '../sort';
 import { useAsync } from '../useAsync';
@@ -30,6 +30,8 @@ export function CodesTab() {
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<RedeemCode | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const settings = useAsync((signal) => api.codeSettings(gameId, signal), [gameId]);
   const [created, setCreated] = useState<RedeemCode[] | null>(null);
   const [sort, onSort] = useSort<CodeSort>('created', 'desc', () => setOffset(0));
   const text = useDebounced(q.trim(), 300);
@@ -59,6 +61,12 @@ export function CodesTab() {
           {list.loading ? <Spinner size={14} /> : <RefreshCw size={14} />}
           Refresh
         </button>
+        {can.manage ? (
+          <button className="btn" onClick={() => setEditing(true)} disabled={!settings.data}>
+            <Settings2 size={14} />
+            {settings.data?.prefix ? `Prefix: ${settings.data.prefix}` : 'Set prefix'}
+          </button>
+        ) : null}
         {can.codesWrite ? (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             <Plus size={14} />
@@ -140,6 +148,9 @@ export function CodesTab() {
             list.reload();
           }}
         />
+      ) : null}
+      {editing && settings.data ? (
+        <PrefixDialog gameId={gameId} current={settings.data} onClose={() => setEditing(false)} onDone={() => { setEditing(false); settings.reload(); }} />
       ) : null}
       {created ? <CreatedDialog codes={created} onClose={() => setCreated(null)} /> : null}
     </div>
@@ -230,6 +241,33 @@ function CodeDialog({ gameId, c, canWrite, onClose, onDone }: { gameId: string; 
         </div>
       </div>
     </Modal>
+  );
+}
+
+function PrefixDialog({ gameId, current, onClose, onDone }: { gameId: string; current: CodeSettings; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [prefix, setPrefix] = useState(current.prefix);
+  const clean = prefix.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const valid = clean === '' || clean.length >= 2;
+  const older = current.prefixes.filter((p) => p !== current.prefix);
+  const { busy, error, submit } = useSubmit(async () => {
+    await api.putCodeSettings(gameId, { prefix: clean });
+    toast.success(clean ? `New codes start with ${clean}.` : 'New codes have no prefix.');
+    onDone();
+  });
+  return (
+    <FormDialog title="Code prefix" submitLabel="Save" busy={busy} error={error} disabled={!valid || clean === current.prefix} onSubmit={submit} onClose={onClose}>
+      <div className="field">
+        <label className="label" htmlFor="cp-p">New codes start with</label>
+        <input id="cp-p" className="input mono" value={prefix} maxLength={8} autoComplete="off" spellCheck={false} placeholder="NH" onChange={(e) => setPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+        <span className="hint">2 to 8 letters or digits, or empty for none. Example: <span className="mono">{clean ? `${clean}-` : ''}K7M2-Q9XA-4TBW</span></span>
+      </div>
+      <span className="hint">
+        The game asks the API only about codes that look like this, so do not start your own codes with it. Codes already created keep their prefix and still work.
+        Game servers learn a new prefix within a minute.
+      </span>
+      {older.length > 0 ? <span className="hint">Still accepted until their codes expire: {older.map((p) => p || 'no prefix').join(', ')}.</span> : null}
+    </FormDialog>
   );
 }
 

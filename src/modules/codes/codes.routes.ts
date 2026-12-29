@@ -1,5 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { PoolClient } from 'pg';
+import { audit } from '../../core/access/audit';
 import { actorId, can } from '../../core/auth/principal';
+import { Errors } from '../../core/errors/app-error';
 import { ok } from '../../core/http/envelope';
 import { requireGame, requireIdempotencyKey } from '../../core/http/guards';
 import { sortDoc } from '../../core/http/sorting';
@@ -13,8 +16,8 @@ const ID = { ...P, codeId: 'Code id (path), from its creation. Not the code itse
 const REWARDS = [{ type: 'currency', id: 'Gems', amount: 50 }];
 const CODE = {
   codeId: '0d5f1c1e-8a43-4b57-9a55-6a1f0f1f7c11',
-  code: 'K7M2-Q9XA-4TBW',
-  codeHint: 'K7M2-****-****',
+  code: 'NH-K7M2-Q9XA-4TBW',
+  codeHint: 'NH-K7M2-****-****',
   status: 'active',
   rewards: REWARDS,
   reason: 'Giveaway winner',
@@ -32,6 +35,8 @@ const DELIVERY = {
   deliveryId: '5b0c7a52-6f0e-4b0e-9a57-0c8f4a1d2e3b', status: 'pending', playerId: '1234567890', account: null, rewards: REWARDS, reason: CODE.reason, source: CODE.source,
   createdAt: '2026-12-29T12:30:00.000Z', expiresAt: null, deliveredAt: null, canceledAt: null, cancelReason: null,
 };
+
+const SETTINGS = { prefix: 'NH', prefixes: ['NH'], randomLength: S.CODE_LENGTH };
 
 /** Whoever can create codes sees them whole. The rest could redeem one they read. */
 const seesCodes = (req: FastifyRequest) => can(req.principal!, 'codes:create', req.game!.projectId);
@@ -101,7 +106,7 @@ export function registerCodeRoutes(app: FastifyInstance, repo: CodeRepository, a
             `${S.MAX_WRONG_ATTEMPTS} codes that do not exist in ${S.ATTEMPT_WINDOW_SECONDS / 60} minutes and the player has to wait (429 CODE_TOO_MANY_ATTEMPTS).`,
           params: P,
           body: S.RedeemBody,
-          requestExample: { code: 'K7M2-Q9XA-4TBW', playerId: '1234567890' },
+          requestExample: { code: 'NH-K7M2-Q9XA-4TBW', playerId: '1234567890' },
           responseExample: { codeId: CODE.codeId, delivery: DELIVERY, replayed: false },
         },
       },
@@ -133,6 +138,51 @@ export function registerCodeRoutes(app: FastifyInstance, repo: CodeRepository, a
       const q = parseInput(S.ListQuery, req.query);
       const { items, total } = await repo.list(gameId, q, seesCodes(req));
       return ok({ total, limit: q.limit, offset: q.offset, items: items.map((c) => visible(req, c)) }, req.id);
+    },
+  );
+
+  app.get(
+    '/settings',
+    {
+      preHandler: [requireGame(null)],
+      config: {
+        docs: {
+          group: 'Redeem codes',
+          summary:
+            'What the codes of this game look like (codes:read or codes:redeem): one of prefixes, then randomLength characters, hyphens aside. ' +
+            'Anything else a player types is not a code, no need to ask. prefix is the one new codes get; prefixes also has the older ones whose codes have not expired.',
+          params: P,
+          responseExample: SETTINGS,
+        },
+      },
+    },
+    async (req) => {
+      const { gameId } = parseInput(S.GameParams, req.params);
+      if (!['codes:read', 'codes:redeem'].some((perm) => can(req.principal!, perm, req.game!.projectId))) throw Errors.forbidden();
+      return ok(await repo.settings(gameId), req.id);
+    },
+  );
+
+  app.put(
+    '/settings',
+    {
+      preHandler: [requireGame('games:manage')],
+      config: {
+        docs: {
+          group: 'Redeem codes',
+          summary: 'Change what new codes start with: 2 to 8 letters or digits, or empty for nothing. Codes already made keep theirs and still work.',
+          params: P,
+          body: S.SettingsBody,
+          requestExample: { prefix: 'NH' },
+          responseExample: SETTINGS,
+        },
+      },
+    },
+    async (req) => {
+      const { gameId } = parseInput(S.GameParams, req.params);
+      const { prefix } = parseBody(S.SettingsBody, req.body);
+      const log = (c: PoolClient) => audit(c, req, { action: 'codes.prefix', projectId: req.game!.projectId, targetType: 'game', targetId: gameId, details: { prefix } });
+      return ok(await repo.setPrefix(gameId, prefix, log), req.id);
     },
   );
 

@@ -40,6 +40,7 @@ describe('migrations', () => {
       'modules/links/sql/034_account_link.sql',
       'modules/deliveries/sql/035_player_delivery.sql',
       'modules/codes/sql/036_redeem_code.sql',
+      'modules/codes/sql/037_redeem_code_prefix.sql',
     ]);
   });
 

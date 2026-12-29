@@ -128,7 +128,7 @@ only act on members and roles ranked below you, and only grant permissions you h
 | `POST deliveries` · `POST deliveries/{id}/cancel` | Leave rewards for a player or a linked account; cancel them |
 | `GET deliveries` · `GET deliveries/{id}` | Search deliveries; the status of one |
 | `POST deliveries/pending` · `POST deliveries/confirm` | What up to 100 players have to receive; confirm it was given |
-| `POST codes` · `POST codes/batch` · `GET codes` · `GET codes/{id}` · `POST codes/{id}/cancel` · `DELETE codes/{id}` | One-time redeem codes: create one or up to 100, search, cancel, delete |
+| `POST codes` · `POST codes/batch` · `GET codes` · `GET codes/{id}` · `POST codes/{id}/cancel` · `DELETE codes/{id}` · `GET`/`PUT codes/settings` | One-time redeem codes: create one or up to 100, search, cancel, delete |
 | `POST codes/redeem` | Redeem the code a player typed; it becomes a delivery for them |
 | `GET relay/messages/{id}` | How a relayed message went (pending, sent, failed + reason) |
 
@@ -181,6 +181,10 @@ server that dies before saving loses nothing: the game gives it and confirms it 
 `deliveries:confirm`. The same player redeeming again gets the same delivery. A player who types 10 codes
 that do not exist in 10 minutes has to wait. In the Roblox client: `api:redeemCode(player, code, give)`,
 after looking in the game's own codes.
+
+Each game can give its codes a prefix (`NH-K7M2-Q9XA-4TBW`), in the panel's **Redeem codes** tab or with
+`PUT codes/settings` (`games:manage`). `GET codes/settings` says what codes look like, and the Roblox client uses it
+to refuse anything else a player types without asking the API. Changing the prefix leaves existing codes working.
 
 **Status.** `GET status` reports each feature (stock, serial, groups, rap, images, scripts,
 funnel, events, config, roblox, relay, links, deliveries, codes) as `on`, `off` (a person turned it off in the panel's **Status**

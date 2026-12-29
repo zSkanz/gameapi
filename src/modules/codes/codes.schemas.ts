@@ -6,7 +6,7 @@ import { CODE_ALPHABET, GameParams, PlayerId } from '../links/links.schemas';
 export { CancelBody, CODE_ALPHABET, GameParams };
 /** A code the way it is stored, from however someone typed it. */
 export const bareCode = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
-/** 31^12, about 59 bits: not guessable, with or without the attempt limit. */
+/** The random part, after the game's prefix. 31^12, about 59 bits: not guessable, with or without the attempt limit. */
 export const CODE_LENGTH = 12;
 export const MAX_WRONG_ATTEMPTS = 10;
 export const ATTEMPT_WINDOW_SECONDS = 600;
@@ -21,6 +21,15 @@ export type CreateCodeBody = z.output<typeof CreateCodeBody>;
 
 export const CreateBatchBody = z.strictObject({ ...CodeTerms, quantity: z.number().int().min(1).max(MAX_CODES_PER_BATCH) });
 export type CreateBatchBody = z.output<typeof CreateBatchBody>;
+
+/** Empty = no prefix. */
+export const SettingsBody = z.strictObject({
+  prefix: z
+    .string()
+    .max(200)
+    .transform(bareCode)
+    .refine((s) => /^([A-Z0-9]{2,8})?$/.test(s), 'prefix must have 2 to 8 letters or digits, or be empty'),
+});
 
 export const RedeemBody = z.strictObject({
   /** Whatever a player typed. Anything that is not a code is simply not found. */

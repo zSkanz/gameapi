@@ -28,6 +28,12 @@ export interface RedeemCode {
   cancelReason: string | null;
   deletedAt: string | null;
 }
+export interface CodeSettings {
+  prefix: string;
+  prefixes: string[];
+  /** Characters after the prefix, hyphens aside. */
+  randomLength: number;
+}
 export type CreatedCode = RedeemCode & { replayed: boolean };
 
 export const CodeErrors = {
@@ -54,11 +60,13 @@ const COLUMNS: SortColumns<CodeSort> = {
 
 type Row = Record<string, any>;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
-const pretty = (code: string) => code.match(/.{1,4}/g)!.join('-');
+/** NHK7M2Q9XA4TBW -> [NH, K7M2, Q9XA, 4TBW]. What comes before the random part is the prefix it was made with. */
+const parts = (code: string) => [code.slice(0, -CODE_LENGTH), ...code.slice(-CODE_LENGTH).match(/.{4}/g)!].filter(Boolean);
+const hint = (code: string) => [...parts(code).slice(0, -2), '****', '****'].join('-');
 const toCode = (r: Row): RedeemCode => ({
   codeId: r.code_id,
-  code: pretty(r.code),
-  codeHint: `${(r.code as string).slice(0, 4)}-****-****`,
+  code: parts(r.code).join('-'),
+  codeHint: hint(r.code),
   status: r.state,
   rewards: r.rewards,
   reason: r.reason,
@@ -96,7 +104,7 @@ export class CodeRepository {
     for (;;) {
       const r = await db.query(
         `INSERT INTO redeem_code (code_id, game_id, code, idempotency_key, request_hash, rewards, reason, source, created_by, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10)) ON CONFLICT DO NOTHING RETURNING ${COLS}`,
+         VALUES ($1, $2, COALESCE((SELECT prefix FROM redeem_code_settings WHERE game_id = $2), '') || $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10)) ON CONFLICT DO NOTHING RETURNING ${COLS}`,
         [randomUUID(), gameId, newCode(), idempotencyKey, hash, JSON.stringify(body.rewards), body.reason ?? null, body.source ?? null, by, body.expiresInSeconds],
       );
       if (r.rows[0]) return { ...toCode(r.rows[0]), replayed: false };
@@ -134,6 +142,28 @@ export class CodeRepository {
     });
   }
 
+  /** prefixes: what the codes that can still matter start with, today's prefix included. Older ones stay until their codes expire. */
+  async settings(gameId: string): Promise<CodeSettings> {
+    const r = await this.pg.query(
+      `SELECT COALESCE((SELECT prefix FROM redeem_code_settings WHERE game_id = $1), '') AS prefix,
+              ARRAY(SELECT DISTINCT left(code, -${CODE_LENGTH}) FROM redeem_code WHERE game_id = $1 AND deleted_at IS NULL AND expires_at > now()) AS used`,
+      [gameId],
+    );
+    const { prefix, used } = r.rows[0] as { prefix: string; used: string[] };
+    return { prefix, prefixes: [...new Set([prefix, ...used.sort()])], randomLength: CODE_LENGTH };
+  }
+
+  async setPrefix(gameId: string, prefix: string, log: (c: PoolClient) => Promise<void>): Promise<CodeSettings> {
+    await withTx(this.pg, async (c) => {
+      await c.query(
+        `INSERT INTO redeem_code_settings (game_id, prefix) VALUES ($1, $2) ON CONFLICT (game_id) DO UPDATE SET prefix = EXCLUDED.prefix, updated_at = now()`,
+        [gameId, prefix],
+      );
+      await log(c);
+    });
+    return this.settings(gameId);
+  }
+
   async get(gameId: string, codeId: string): Promise<RedeemCode> {
     const r = await this.pg.query(`SELECT ${COLS} FROM redeem_code WHERE game_id = $1 AND code_id = $2`, [gameId, codeId]);
     if (!r.rows[0]) throw CodeErrors.notFound();
@@ -152,7 +182,7 @@ export class CodeRepository {
       const text = `lower($${params.push(q.q)})`;
       const any = [`redeemed_by = $${params.length}`, ...['reason', 'source', 'rewards::text'].map((col) => `strpos(lower(${col}), ${text}) > 0`)];
       const bare = bareCode(q.q);
-      if (bare) any.push(`strpos(${wholeCodes ? 'code' : 'left(code, 4)'}, $${params.push(bare)}) > 0`);
+      if (bare) any.push(`strpos(${wholeCodes ? 'code' : 'left(code, -8)'}, $${params.push(bare)}) > 0`);
       where.push(`(${any.join(' OR ')})`);
     }
     const from = `FROM redeem_code WHERE ${where.join(' AND ')}`;

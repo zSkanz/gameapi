@@ -535,6 +535,8 @@ export const api = {
     request<Paged<RedeemCode>>('GET', `${game(gameId)}/codes`, { query, ...sig(signal) }),
   createCodes: (gameId: string, body: { quantity: number; rewards: Reward[]; reason?: string; source: string; expiresInSeconds: number }, idempotencyKey: string) =>
     request<{ items: RedeemCode[] }>('POST', `${game(gameId)}/codes/batch`, { body, idempotencyKey }),
+  codeSettings: (gameId: string, signal?: AbortSignal) => request<CodeSettings>('GET', `${game(gameId)}/codes/settings`, sig(signal)),
+  putCodeSettings: (gameId: string, body: { prefix: string }) => request<CodeSettings>('PUT', `${game(gameId)}/codes/settings`, { body }),
   cancelCode: (gameId: string, codeId: string) => request<RedeemCode>('POST', `${game(gameId)}/codes/${encodeURIComponent(codeId)}/cancel`, { body: {} }),
   deleteCode: (gameId: string, codeId: string) => request<RedeemCode>('DELETE', `${game(gameId)}/codes/${encodeURIComponent(codeId)}`),
   imageSettings: (gameId: string, signal?: AbortSignal) => request<ImageSettings>('GET', `${game(gameId)}/images/settings`, sig(signal)),
@@ -622,6 +624,13 @@ export type CodeStatus = 'active' | 'redeemed' | 'canceled' | 'expired';
 export type CodeSort = 'code' | 'status' | 'rewards' | 'reason' | 'source' | 'created' | 'expires' | 'redeemedBy' | 'redeemed';
 /** A type, and any other fields the game understands. */
 export type Reward = { type: string } & Record<string, unknown>;
+export interface CodeSettings {
+  /** What new codes start with; empty = nothing. */
+  prefix: string;
+  /** Also the older ones whose codes have not expired. */
+  prefixes: string[];
+  randomLength: number;
+}
 export interface RedeemCode {
   codeId: string;
   /** null for people who may only read: codeHint is what they get. */

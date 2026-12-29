@@ -455,6 +455,10 @@ export function describeAction(ctx: ActionContext): Described | null {
       ],
     });
   }
+  if (r.endsWith('/codes/settings') && m === 'PUT') {
+    const p = res.prefix ? code(res.prefix) : 'none';
+    return D({ emoji: '⚙️', title: 'Redeem code prefix changed', category: 'Redeem codes', tab: 'codes', colour: COLOUR.edit, text: `changed what new redeem codes start with: ${p}`, fields: [f('Prefix', p)] });
+  }
   if (r.endsWith('/codes/:codeId/cancel')) {
     return D({ emoji: '⛔', title: 'Redeem code canceled', category: 'Redeem codes', tab: 'codes', colour: COLOUR.danger, text: `canceled the redeem code ${code(res.codeHint)}`, fields: [f('Code', code(res.codeHint)), ...(b.reason ? [f('Reason', line(b.reason), false)] : [])] });
   }
