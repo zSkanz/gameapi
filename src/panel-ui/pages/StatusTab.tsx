@@ -20,6 +20,8 @@ const FEATURE: Record<GameFeature, { label: string; about: string }> = {
   config: { label: 'Config', about: 'Live config values' },
   roblox: { label: 'Roblox data', about: 'Stats, users, groups and badges read from Roblox' },
   relay: { label: 'Webhook relay', about: 'Discord and other webhook messages' },
+  links: { label: 'Account links', about: 'Players linked to accounts on other platforms' },
+  deliveries: { label: 'Deliveries', about: 'Rewards left for players by other services' },
 };
 const LABEL: Record<FeatureState, string> = { on: 'Working', off: 'Turned off', down: 'Not responding' };
 const BADGE: Record<FeatureState, string> = { on: 'badge-ok', off: 'badge-warn', down: 'badge-danger' };

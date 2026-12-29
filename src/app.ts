@@ -27,6 +27,8 @@ import { eventsModule } from './modules/events';
 import { robloxModule } from './modules/roblox';
 import { configModule } from './modules/config';
 import { relayModule } from './modules/relay';
+import { linksModule } from './modules/links';
+import { deliveriesModule } from './modules/deliveries';
 import { statusModule } from './modules/status';
 import { panelPlugin } from './modules/panel';
 
@@ -43,6 +45,8 @@ const MODULES: ResourceModule[] = [
   robloxModule,
   configModule,
   relayModule,
+  linksModule,
+  deliveriesModule,
   statusModule,
 ];
 

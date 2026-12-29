@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { sortFields } from '../../core/http/sorting';
 import { GAME_ID_REGEX, STOCK_KEY_REGEX, MAX_STOCK, MAX_DELTA, MAX_SERIAL } from '../../core/constants';
-import { GAME_KEY_PERMISSIONS } from '../../core/access/permissions';
+import { GAME_KEY_PERMISSIONS, OPT_IN_KEY_PERMISSIONS } from '../../core/access/permissions';
 import { ListQuery } from '../../core/http/schemas';
 
 export { parseBody, ListQuery } from '../../core/http/schemas';
@@ -68,8 +68,7 @@ const keyScopes = z
 export const CreateKeyBody = z
   .object({
     label: keyLabel,
-    // config:write is opt-in: it changes what every server reads, and most keys live in game scripts.
-    scopes: keyScopes.default(GAME_KEY_PERMISSIONS.filter((s) => s !== 'config:write')),
+    scopes: keyScopes.default(GAME_KEY_PERMISSIONS.filter((s) => !OPT_IN_KEY_PERMISSIONS.includes(s))),
   })
   .strict();
 

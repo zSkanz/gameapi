@@ -105,6 +105,16 @@ describe('the Luau client and the server agree', () => {
       ['rap batch', 'POST', '/games/x/rap/batch'],
       ['image load', 'GET', '/games/x/images/x'],
       ['image info', 'GET', '/games/x/images/x/info'],
+      ['link code', 'POST', '/games/x/links/codes'],
+      ['link confirm', 'POST', '/games/x/links/confirm'],
+      ['links of a player', 'GET', '/games/x/links/players/x'],
+      ['link of an account', 'GET', '/games/x/links/accounts/x/x'],
+      ['unlink', 'DELETE', '/games/x/links/players/x/x'],
+      ['delivery create', 'POST', '/games/x/deliveries'],
+      ['delivery read', 'GET', '/games/x/deliveries/x'],
+      ['delivery cancel', 'POST', '/games/x/deliveries/x/cancel'],
+      ['deliveries pending', 'POST', '/games/x/deliveries/pending'],
+      ['deliveries confirm', 'POST', '/games/x/deliveries/confirm'],
     ];
     // runScript passes the method through, so the scan above cannot see it: check it directly.
     expect(CLIENT).toContain('`/scripts/{encodeKey(scriptId)}/run{route}`');

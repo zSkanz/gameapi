@@ -36,12 +36,18 @@ export const PROJECT_PERMISSIONS = [
   'relay:read',
   'relay:write',
   'relay:send',
+  'links:read',
+  'links:player',
+  'links:account',
+  'deliveries:read',
+  'deliveries:create',
+  'deliveries:confirm',
 ] as const;
 
 /**
  * What a key used by game servers may hold: game data only, never administration. The panel
- * mints keys from this list; it is also the default set for a new key (minus config:write,
- * which changes what every live server reads and is opt-in).
+ * mints keys from this list; it is also the default set for a new key (minus
+ * OPT_IN_KEY_PERMISSIONS).
  */
 export const GAME_KEY_PERMISSIONS = [
   'stock:read',
@@ -62,7 +68,19 @@ export const GAME_KEY_PERMISSIONS = [
   'config:read',
   'config:write',
   'relay:send',
+  'links:read',
+  'links:player',
+  'links:account',
+  'deliveries:read',
+  'deliveries:create',
+  'deliveries:confirm',
 ] as const;
+
+/**
+ * Left out of a new key unless asked for: config:write changes what every live server reads, and
+ * the other two are for outside services, not for the key that sits in a game script.
+ */
+export const OPT_IN_KEY_PERMISSIONS: readonly string[] = ['config:write', 'links:account', 'deliveries:create'];
 
 /** Only meaningful in global roles (platform administration). */
 export const GLOBAL_ONLY_PERMISSIONS = ['projects:create', 'users:read', 'users:manage', 'global_roles:manage'] as const;
@@ -109,6 +127,12 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'relay:read': 'See webhook relay targets and the messages sent through them.',
   'relay:write': 'Create, change and delete webhook relay targets; retry or drop messages.',
   'relay:send': 'Send messages to Discord or other webhooks through the relay (game servers).',
+  'links:read': 'See which outside accounts are linked to which players.',
+  'links:player': 'Create, confirm and remove account links on behalf of players (game servers).',
+  'links:account': 'Create, confirm and remove account links on behalf of outside accounts (the service of that platform).',
+  'deliveries:read': 'See deliveries and their status.',
+  'deliveries:create': 'Leave rewards for players, and cancel them.',
+  'deliveries:confirm': 'Fetch what players have to receive and confirm it was given (game servers).',
   'projects:create': 'Create new projects.',
   'users:read': 'List and see every user.',
   'users:manage': 'Create, disable and reset users.',

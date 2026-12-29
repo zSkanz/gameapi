@@ -37,6 +37,8 @@ describe('migrations', () => {
       'modules/funnel/sql/030_funnel_platform.sql',
       'modules/events/sql/032_game_event.sql',
       'core/db/sql/033_drop_discord_bot.sql',
+      'modules/links/sql/034_account_link.sql',
+      'modules/deliveries/sql/035_player_delivery.sql',
     ]);
   });
 

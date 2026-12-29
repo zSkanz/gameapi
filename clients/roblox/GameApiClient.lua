@@ -57,6 +57,12 @@
 --   -- Discord (or any webhook) through the API, which Discord does not block like Roblox
 --   api:sendWebhook("purchases", { content = `{player.Name} bought the Dragon Sword` })
 --
+--   -- link a player to an account on another platform: show the code, they type it there
+--   const link = api:createLinkCode(player, "discord")
+--
+--   -- rewards other services left for players: give, save, and they are confirmed
+--   api:processDeliveries(Players:GetPlayers(), function(player, delivery) return giveRewards(player, delivery) end)
+--
 --   -- public Roblox data HttpService cannot reach (stats, users, groups, badges, passes)
 --   const info = api:getGameInfo()
 
@@ -159,8 +165,46 @@ export type RelayMessage = {
 }
 export type RelayOptions = { threadId: string? }
 
+-- Account links: a player and their account on another platform (any provider).
+-- An account can have several players; the active one gets the deliveries sent to the account.
+export type AccountLink = { playerId: string, provider: string, externalId: string, active: boolean, linkedAt: string }
+export type LinkedAccount = { provider: string, externalId: string, activePlayerId: string?, items: { AccountLink } }
+export type LinkCode = { code: string, side: "player" | "account", provider: string, expiresAt: string }
+
+-- Deliveries: rewards a service left for a player. A reward is a type plus
+-- whatever fields that service and the game agreed on: { type = "item", id = "SmallHealthPotion", amount = 5 }.
+export type Reward = { type: string, [string]: any }
+export type Delivery = {
+	deliveryId: string,
+	status: "pending" | "delivered" | "canceled" | "expired",
+	playerId: string?, -- nil while its account is not linked to a player
+	account: { provider: string, externalId: string }?,
+	rewards: { Reward },
+	reason: string?,
+	source: string?,
+	createdAt: string,
+	expiresAt: string?,
+	deliveredAt: string?,
+	canceledAt: string?,
+	cancelReason: string?,
+	replayed: boolean?,
+}
+export type DeliveryOptions = {
+	player: (PlayerRef | string)?, -- this, or account
+	account: { provider: string, externalId: string }?,
+	rewards: { Reward },
+	reason: string?,
+	source: string?,
+	expiresInSeconds: number?,
+}
+export type ConfirmResult = {
+	deliveryId: string,
+	result: "delivered" | "canceled" | "expired" | "waiting_for_link" | "not_found",
+	alreadyDelivered: boolean,
+}
+
 -- API status. on = working, off = turned off in the panel, down = failing (or the API is unreachable).
-export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "events" | "config" | "roblox" | "relay"
+export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "events" | "config" | "roblox" | "relay" | "links" | "deliveries"
 export type FeatureStatus = { state: "on" | "off" | "down", reason: string? }
 export type ApiStatus = { status: "ok" | "partial" | "down", features: { [string]: FeatureStatus }, checkedAt: string }
 
@@ -218,7 +262,7 @@ const CONFIG_DOWNLOAD_ROUNDS = 3 -- times one check may start over when the vers
 const STATUS_POLL_SECONDS = 60
 const STATUS_POLL_MIN_SECONDS = 15
 const STATUS_RECHECK_SECONDS = 5 -- one failed check is asked again this soon before anything is turned off
-const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "events", "config", "roblox", "relay" }) :: any
+const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "events", "config", "roblox", "relay", "links", "deliveries" }) :: any
 
 -- Server-side conditions worth retrying (with the SAME idempotency key).
 const RETRIABLE_CODES = table.freeze({
@@ -1000,6 +1044,144 @@ end
 function GameApi.runScript(self: GameApi, scriptId: string, method: string, path: string, body: any?): any
 	const route = if string.sub(path, 1, 1) == "/" then path else `/{path}`
 	return self:_request(string.upper(method), `/scripts/{encodeKey(scriptId)}/run{route}`, body)
+end
+
+-- ── Account links ──────────────────────────────────────────────────────────────
+-- Ties a player to their account on another platform with a one-time code. The code can start on
+-- either side: the game shows one and the player types it on the platform, or the other way round.
+-- The key needs "links:player" (and "links:read" for the two lookups).
+
+const function playerIdOf(player: PlayerRef | string): string
+	return if typeof(player) == "Instance" then tostring(player.UserId) else tostring(player)
+end
+
+-- A code for the player to type on the other platform. Lasts 10 minutes unless told otherwise;
+-- asking again replaces it.
+function GameApi.createLinkCode(self: GameApi, player: PlayerRef | string, provider: string, expiresInSeconds: number?): LinkCode
+	return self:_request("POST", "/links/codes", { playerId = playerIdOf(player), provider = provider, expiresInSeconds = expiresInSeconds })
+end
+
+-- The player typed, in the game, a code they got on the other platform. Raises LINK_CODE_NOT_FOUND,
+-- LINK_CODE_EXPIRED, LINK_CODE_USED, LINK_PLAYER_TAKEN or LINK_ACCOUNT_FULL (see err.code).
+function GameApi.confirmLinkCode(self: GameApi, player: PlayerRef | string, code: string): AccountLink
+	return self:_request("POST", "/links/confirm", { playerId = playerIdOf(player), code = code })
+end
+
+-- Every account linked to the player, one per provider at most.
+function GameApi.getLinks(self: GameApi, player: PlayerRef | string): { AccountLink }
+	return self:_request("GET", `/links/players/{encodeKey(playerIdOf(player))}`).items
+end
+
+-- Every player linked to an account, and which one is active. externalId is text: large ids lose
+-- digits as numbers.
+function GameApi.getLinksByAccount(self: GameApi, provider: string, externalId: string): LinkedAccount
+	return self:_request("GET", `/links/accounts/{encodeKey(provider)}/{encodeKey(externalId)}`)
+end
+
+-- false when there was no link.
+function GameApi.unlinkAccount(self: GameApi, player: PlayerRef | string, provider: string): boolean
+	return self:_request("DELETE", `/links/players/{encodeKey(playerIdOf(player))}/{encodeKey(provider)}`).unlinked
+end
+
+-- ── Deliveries ─────────────────────────────────────────────────────────────────
+-- Rewards another service (a bot, a website, a second game...) left for a player. The key needs
+-- "deliveries:confirm" to hand them over; creating them needs "deliveries:create".
+--
+-- A delivery keeps coming back until it is confirmed, so a server that dies in between never loses
+-- one. The other half is yours: save delivery.deliveryId in the player's data IN THE SAME SAVE as
+-- the reward, and give nothing for an id that is already there.
+--
+--   api:processDeliveries(Players:GetPlayers(), function(player, delivery)
+--       const data = profiles[player]
+--       if not data then return false end -- not loaded yet: comes back next time
+--       if not data.deliveries[delivery.deliveryId] then
+--           for _, reward in delivery.rewards do
+--               if reward.type == "points" then data.points += reward.amount end
+--           end
+--           data.deliveries[delivery.deliveryId] = true
+--           if not saveNow(player) then return false end
+--           notify(player, delivery.reason)
+--       end
+--       return true -- saved: confirm it
+--   end)
+
+const DELIVERY_BATCH = 100 -- the server's cap for players and for confirmations
+
+-- What these players have to receive, oldest first, at most 10 each. Any number of players.
+function GameApi.getPendingDeliveries(self: GameApi, players: { PlayerRef | string }): { Delivery }
+	const out: { Delivery } = {}
+	for first = 1, #players, DELIVERY_BATCH do
+		const ids = {}
+		for i = first, math.min(first + DELIVERY_BATCH - 1, #players) do
+			table.insert(ids, playerIdOf(players[i]))
+		end
+		const items = self:_request("POST", "/deliveries/pending", { playerIds = ids }).items
+		table.move(items, 1, #items, #out + 1, out)
+	end
+	return out
+end
+
+-- Say that these were given. Safe to repeat.
+function GameApi.confirmDeliveries(self: GameApi, deliveryIds: { string }): { ConfirmResult }
+	const out: { ConfirmResult } = {}
+	for first = 1, #deliveryIds, DELIVERY_BATCH do
+		const ids = table.move(deliveryIds, first, math.min(first + DELIVERY_BATCH - 1, #deliveryIds), 1, {})
+		const items = self:_request("POST", "/deliveries/confirm", { deliveryIds = ids }).items
+		table.move(items, 1, #items, #out + 1, out)
+	end
+	return out
+end
+
+-- Fetch, hand over and confirm in one call. `give` runs once per delivery, one at a time, and
+-- returns true once the reward is SAVED; anything else (or an error) leaves it for the next call.
+-- Call it when a player's data loads and every minute or so. Returns how many were confirmed.
+function GameApi.processDeliveries(self: GameApi, players: { Player }, give: (player: Player, delivery: Delivery) -> boolean): number
+	const byId: { [string]: Player } = {}
+	for _, player in players do
+		byId[tostring(player.UserId)] = player
+	end
+	const given: { string } = {}
+	for _, delivery in self:getPendingDeliveries(players :: any) do
+		const player = byId[delivery.playerId :: string]
+		if player == nil or player.Parent == nil then
+			continue -- left meanwhile
+		end
+		const ok, result = pcall(give, player, delivery)
+		if ok and result == true then
+			table.insert(given, delivery.deliveryId)
+		elseif not ok then
+			warn(`GameApi: delivery {delivery.deliveryId} was not given: {if type(result) == "table" and result.message then result.message else result}`)
+		end
+	end
+	if #given > 0 then
+		self:confirmDeliveries(given)
+	end
+	return #given
+end
+
+-- Leave rewards for a player from a game server. `key` names what is being rewarded
+-- ("season-3-top10-123", 8 to 128 letters, numbers, _ and -): the same key never creates a second
+-- delivery, not even from another server. Without it, only the retries of this call are covered.
+function GameApi.createDelivery(self: GameApi, options: DeliveryOptions, key: string?): Delivery
+	const idempotencyKey = key or HttpService:GenerateGUID(false)
+	return self:_request("POST", "/deliveries", {
+		playerId = if options.player ~= nil then playerIdOf(options.player) else nil,
+		account = options.account,
+		rewards = options.rewards,
+		reason = options.reason,
+		source = options.source,
+		expiresInSeconds = options.expiresInSeconds,
+	}, idempotencyKey)
+end
+
+-- Needs "deliveries:read".
+function GameApi.getDelivery(self: GameApi, deliveryId: string): Delivery
+	return self:_request("GET", `/deliveries/{encodeKey(deliveryId)}`)
+end
+
+-- Raises DELIVERY_ALREADY_DELIVERED or DELIVERY_EXPIRED when it is too late.
+function GameApi.cancelDelivery(self: GameApi, deliveryId: string, reason: string?): Delivery
+	return self:_request("POST", `/deliveries/{encodeKey(deliveryId)}/cancel`, { reason = reason })
 end
 
 -- ── Webhook relay ──────────────────────────────────────────────────────────────

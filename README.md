@@ -121,6 +121,13 @@ only act on members and roles ranked below you, and only grant permissions you h
 | `GET config?knownVersion=N` | Live config values; with `&delta=1` only the keys that changed, large downloads in parts (`cursor`) |
 | `GET roblox/universes` · `roblox/users` · `roblox/groups/{id}` · … | Public Roblox data a game server cannot fetch itself (cached) |
 | `POST relay/{target}` · `POST relay/discord/{id}/{token}` | Webhook relay: queue a Discord (or any webhook) message, delivered from the API |
+| `POST links/codes` · `POST links/confirm` | Link a player to an account of any other platform with a one-time code |
+| `GET links/players/{player}` · `GET links/accounts/{provider}/{id}` | Look links up from either side |
+| `DELETE links/players/{player}/{provider}` · `DELETE links/accounts/{provider}/{id}/players/{player}` | Unlink one player, from either side |
+| `PUT links/accounts/{provider}/{id}/active` | Choose the account's active player |
+| `POST deliveries` · `POST deliveries/{id}/cancel` | Leave rewards for a player or a linked account; cancel them |
+| `GET deliveries` · `GET deliveries/{id}` | Search deliveries; the status of one |
+| `POST deliveries/pending` · `POST deliveries/confirm` | What up to 100 players have to receive; confirm it was given |
 | `GET relay/messages/{id}` | How a relayed message went (pending, sent, failed + reason) |
 
 **Webhook relay (optional).** Discord blocks and rate-limits many requests coming straight
@@ -138,8 +145,34 @@ and non-Discord targets are signed (`X-GameApi-Signature: sha256=HMAC(secret, "<
 Up to 1,000 messages can wait per game; delivered and failed ones are kept 24 hours. The key
 needs `relay:send` (unticked by default on new keys).
 
+**Account links.** Ties a player to an account on any platform (`provider` is a free name, `externalId`
+its id, always as text). One side creates a code, the other confirms it, once, before it expires (10
+minutes by default). A player has one account per provider; an account can have up to 50 players. One of
+them is active and gets what is sent to the account: the first one linked, until the account's side picks
+another; if the active one is unlinked, the one linked the longest takes over. The two sides are
+separate permissions: `links:player` for the game, which knows who the player is, and `links:account`
+for the service of that platform, so neither can speak for the other. `links:read` looks links up.
+
+**Deliveries.** A service leaves rewards for a player (`deliveries:create`), a game server hands them
+over (`deliveries:confirm`): each key gets only its half, and `deliveries:read` follows the status
+(`pending`, `delivered`, `canceled`, `expired`). A delivery has 1 to 20 rewards, each an object with a
+`type` and any other fields the two agreed on, like `{"type":"item","id":"SmallHealthPotion","amount":5}`.
+
+```bash
+curl -X POST $API/v1/games/sword-sim/deliveries -H "X-Api-Key: $KEY" -H 'content-type: application/json' \
+  -H 'Idempotency-Key: invites-10-240561290012' \
+  -d '{"account":{"provider":"discord","externalId":"240561290012"},"rewards":[{"type":"points","amount":100}],"reason":"10 invites"}'
+```
+
+Sent to an `account`, it goes to the player active at that moment, or waits for the first one who links;
+once it has a player it never changes hands. The `Idempotency-Key` is unique in the game and kept for good (rows are
+never purged), so a key that names the achievement can only pay once. On the game side a delivery comes
+back until it is confirmed: save its `deliveryId` in the same save as the reward and skip the ones
+already there. In the Roblox client, `api:processDeliveries(players, give)` fetches, calls `give` and
+confirms the ones it saved. A confirmation is accepted up to 10 minutes past the expiry.
+
 **Status.** `GET status` reports each feature (stock, serial, groups, rap, images, scripts,
-funnel, events, config, roblox, relay) as `on`, `off` (a person turned it off in the panel's **Status**
+funnel, events, config, roblox, relay, links, deliveries) as `on`, `off` (a person turned it off in the panel's **Status**
 tab, with an optional reason) or `down` (its check is failing). Any key of the game can read it,
 and it has its own rate-limit bucket. While a feature is off, its game routes answer
 `403 FEATURE_DISABLED`; the panel can still change its data. If the API is unreachable there is

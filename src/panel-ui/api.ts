@@ -717,7 +717,13 @@ export type Scope =
   | 'events:write'
   | 'config:read'
   | 'config:write'
-  | 'relay:send';
+  | 'relay:send'
+  | 'links:read'
+  | 'links:player'
+  | 'links:account'
+  | 'deliveries:read'
+  | 'deliveries:create'
+  | 'deliveries:confirm';
 
 /** Roblox's own documented caps — ours must match or we send requests that cannot succeed. */
 export const ROBLOX_TOPIC_MAX = 80;
@@ -944,6 +950,12 @@ export const ALL_SCOPES: Scope[] = [
   'config:read',
   'config:write',
   'relay:send',
+  'links:read',
+  'links:player',
+  'links:account',
+  'deliveries:read',
+  'deliveries:create',
+  'deliveries:confirm',
 ];
 
 export interface ApiKey {
@@ -1262,7 +1274,7 @@ export interface WebhookRoute {
   updatedAt: string;
 }
 
-export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'events' | 'config' | 'roblox' | 'relay';
+export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'events' | 'config' | 'roblox' | 'relay' | 'links' | 'deliveries';
 /** on: working. off: turned off by a person. down: failing on its own. */
 export type FeatureState = 'on' | 'off' | 'down';
 export interface GameStatus {
