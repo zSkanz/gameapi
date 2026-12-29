@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Ban, Plus, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
 import { api, newIdempotencyKey, type CodeSettings, type CodeSort, type CodeStatus, type RedeemCode, type Reward } from '../api';
 import { JsonBlock } from '../json';
+import { JsonText, checkText, formatJson } from '../jsonField';
 import { SortTh, useSort } from '../sort';
 import { useAsync } from '../useAsync';
 import { useDebounced } from '../useDebounced';
@@ -276,20 +277,25 @@ interface RewardRow {
   id: string;
   amount: string;
 }
+const NEW_ROW: RewardRow = { type: 'currency', id: '', amount: '' };
+const MAX_REWARDS = 20;
 const fromRow = (r: RewardRow): Reward => ({ type: r.type.trim(), ...(r.id.trim() ? { id: r.id.trim() } : {}), ...(r.amount.trim() ? { amount: Number(r.amount) } : {}) });
 
-/** The rewards in the JSON box, or null while they are not a list of { type, … }. */
-function parseRewards(json: string): Reward[] | null {
-  try {
-    const v: unknown = JSON.parse(json);
-    return Array.isArray(v) && v.length > 0 && v.every((r) => r && typeof r === 'object' && typeof (r as Reward).type === 'string' && (r as Reward).type.trim()) ? (v as Reward[]) : null;
-  } catch {
-    return null;
-  }
+/** The rewards in the JSON box, or what is still missing for them to be. Only for text that is valid JSON. */
+function readRewards(json: string): Reward[] | string {
+  const v: unknown = JSON.parse(json);
+  if (!Array.isArray(v)) return 'The rewards must be a list: put them between [ and ].';
+  if (v.length === 0) return 'Add at least one reward.';
+  if (v.length > MAX_REWARDS) return `A code can have up to ${MAX_REWARDS} rewards.`;
+  const bad = v.findIndex((r) => !r || typeof r !== 'object' || typeof (r as Reward).type !== 'string' || !(r as Reward).type.trim());
+  return bad < 0 ? (v as Reward[]) : `Reward ${bad + 1} needs a "type", such as "currency".`;
 }
 
+/** The fields hold only a type, an id and an amount: anything else would be lost there. */
+const fitsFields = (r: Reward) => Object.entries(r).every(([k, v]) => k === 'type' || (k === 'id' && typeof v === 'string') || (k === 'amount' && typeof v === 'number'));
+
 function CreateDialog({ gameId, onClose, onDone }: { gameId: string; onClose: () => void; onDone: (codes: RedeemCode[]) => void }) {
-  const [rows, setRows] = useState<RewardRow[]>([{ type: 'currency', id: '', amount: '' }]);
+  const [rows, setRows] = useState<RewardRow[]>([NEW_ROW]);
   const [json, setJson] = useState<string | null>(null);
   const [quantity, setQuantity] = useState('1');
   const [time, setTime] = useState('30');
@@ -298,7 +304,10 @@ function CreateDialog({ gameId, onClose, onDone }: { gameId: string; onClose: ()
   // The same request sent again (a lost answer) must not make more codes; a changed one is a new request.
   const sent = useRef({ body: '', key: '' });
 
-  const rewards = json === null ? rows.map(fromRow) : parseRewards(json);
+  const check = json === null ? null : checkText(json);
+  const read = json === null ? rows.map(fromRow) : check!.issue || !json.trim() ? null : readRewards(json);
+  const rewards = Array.isArray(read) ? read : null;
+  const canShowFields = json === null || (rewards?.every(fitsFields) ?? !json.trim());
   const count = Number(quantity);
   const seconds = Number(time) * UNITS[unit];
   const valid =
@@ -319,28 +328,38 @@ function CreateDialog({ gameId, onClose, onDone }: { gameId: string; onClose: ()
     <FormDialog title="Create redeem codes" submitLabel={count > 1 ? `Create ${num(count)} codes` : 'Create code'} wide busy={busy} error={error} disabled={!valid} onSubmit={submit} onClose={onClose}>
       <div className="field">
         <div className="row">
-          <span className="label">Rewards</span>
+          <label className="label" htmlFor={json === null ? 'cc-type' : 'cc-json'}>Rewards</label>
           <div className="spacer" />
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => {
-              if (json === null) return setJson(JSON.stringify(rows.map(fromRow), null, 2));
-              // Fields hold only type, id and amount: going back would drop anything else.
-              const simple = rewards?.every((r) => Object.keys(r).every((k) => k === 'type' || (k === 'id' && typeof r.id === 'string') || (k === 'amount' && typeof r.amount === 'number')));
-              if (!simple) return;
-              setRows(rewards!.map((r) => ({ type: r.type, id: String(r.id ?? ''), amount: String(r.amount ?? '') })));
-              setJson(null);
-            }}
-          >
-            {json === null ? 'Edit as JSON' : 'Edit as fields'}
-          </button>
+          {json === null ? null : (
+            <button type="button" className="btn btn-sm" onClick={() => setJson(formatJson(json))} disabled={busy || !json.trim() || check!.issue !== null}>
+              Format
+            </button>
+          )}
+          <div className="seg" role="group" aria-label="Edit the rewards as">
+            <button
+              type="button"
+              className="seg-btn"
+              aria-pressed={json === null}
+              disabled={busy || !canShowFields}
+              title={canShowFields ? undefined : rewards ? 'These rewards have more than a type, an id and an amount.' : 'Fix the JSON first, then it can be shown as fields.'}
+              onClick={() => {
+                if (json === null) return;
+                setRows(rewards ? rewards.map((x) => ({ type: x.type, id: String(x.id ?? ''), amount: String(x.amount ?? '') })) : [NEW_ROW]);
+                setJson(null);
+              }}
+            >
+              Fields
+            </button>
+            <button type="button" className="seg-btn" aria-pressed={json !== null} disabled={busy} onClick={() => json === null && setJson(formatJson(JSON.stringify(rows.map(fromRow))))}>
+              JSON
+            </button>
+          </div>
         </div>
         {json === null ? (
           <>
             {rows.map((r, i) => (
               <div className="row" key={i}>
-                <input className="input" style={{ flex: 1, minWidth: 0 }} aria-label="Reward type" list="reward-types" value={r.type} maxLength={64} placeholder="type" onChange={(e) => set(i, { type: e.target.value })} />
+                <input className="input" style={{ flex: 1, minWidth: 0 }} id={i === 0 ? 'cc-type' : undefined} aria-label="Reward type" list="reward-types" value={r.type} maxLength={64} placeholder="type" onChange={(e) => set(i, { type: e.target.value })} />
                 <input className="input" style={{ flex: 2, minWidth: 0 }} aria-label="Reward id" value={r.id} placeholder="id, such as Cash" onChange={(e) => set(i, { id: e.target.value })} />
                 <input className="input input-num" style={{ flex: 1, minWidth: 0 }} type="number" step="any" aria-label="Amount" value={r.amount} placeholder="amount" onChange={(e) => set(i, { amount: e.target.value })} />
                 <IconBtn title="Remove reward" disabled={rows.length === 1} onClick={() => setRows(rows.filter((_, n) => n !== i))}>
@@ -352,7 +371,7 @@ function CreateDialog({ gameId, onClose, onDone }: { gameId: string; onClose: ()
               {['currency', 'item', 'xp', 'spin'].map((t) => <option key={t} value={t} />)}
             </datalist>
             <div>
-              <button type="button" className="btn btn-sm" disabled={rows.length >= 20} onClick={() => setRows([...rows, { type: 'item', id: '', amount: '1' }])}>
+              <button type="button" className="btn btn-sm" disabled={rows.length >= MAX_REWARDS} onClick={() => setRows([...rows, { type: 'item', id: '', amount: '1' }])}>
                 <Plus size={13} />
                 Add reward
               </button>
@@ -361,8 +380,22 @@ function CreateDialog({ gameId, onClose, onDone }: { gameId: string; onClose: ()
           </>
         ) : (
           <>
-            <textarea className="input mono" rows={8} aria-label="Rewards as JSON" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
-            <span className="hint">{rewards ? 'Every reward needs a type. Any other field goes to the game as it is. Only type, id and amount can be edited as fields.' : 'Not valid yet: it must be a list such as [{ "type": "currency", "id": "Cash", "amount": 500 }].'}</span>
+            <JsonText
+              id="cc-json"
+              text={json}
+              issue={check!.issue}
+              repaired={check!.repaired}
+              onChange={setJson}
+              placeholder={'[\n  { "type": "currency", "id": "Cash", "amount": 500 }\n]'}
+              rows={Math.min(Math.max(json.split('\n').length + 1, 8), 16)}
+              minHeight="0"
+              disabled={busy}
+            />
+            {typeof read === 'string' ? (
+              <span className="hint" role="status" style={{ color: 'var(--danger)' }}>{read}</span>
+            ) : (
+              <span className="hint">Every reward needs a type. Any other field, such as quality, goes to the game as it is.</span>
+            )}
           </>
         )}
       </div>
@@ -376,7 +409,7 @@ function CreateDialog({ gameId, onClose, onDone }: { gameId: string; onClose: ()
           <label className="label" htmlFor="cc-e">Expires after</label>
           <div className="row">
             <input id="cc-e" className="input input-num" style={{ flex: 1, minWidth: 0 }} type="number" min={1} value={time} onChange={(e) => setTime(e.target.value)} />
-            <select className="select" style={{ flex: 1, minWidth: 0, width: 'auto' }} aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value as keyof typeof UNITS)}>
+            <select className="select" style={{ flex: 'none', width: 'auto' }} aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value as keyof typeof UNITS)}>
               <option value="hours">hours</option>
               <option value="days">days</option>
             </select>

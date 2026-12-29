@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { JsonEditor } from './json';
-import { checkTree, emptyNode, isBranch, lineAndColumn, parseJson, treeToText, type JsonNode } from './jsonDoc';
+import { checkTree, emptyNode, isBranch, lineAndColumn, parseJson, treeToText, type JsonIssue, type JsonNode } from './jsonDoc';
 import { JsonTree } from './jsonTree';
 
 type Mode = 'visual' | 'text';
@@ -87,11 +87,39 @@ function open(text: string, wanted: Mode) {
   return { ...blank, tree: root };
 }
 
-export function JsonField({ id, doc, disabled }: { id: string; doc: JsonDoc; disabled?: boolean }) {
+/** The text as JSON: what is wrong first, and the repaired text when it can be guessed. */
+export function checkText(text: string) {
+  const { root, issues } = parseJson(text);
+  const issue = issues[0] ?? (root ? checkTree(root)[0] : undefined) ?? null;
+  return { issue, repaired: issues.length > 0 && root ? root : null };
+}
+
+export const formatJson = (text: string) => treeToText(parseJson(text).root!);
+
+/** The text editor, with the line that is wrong marked and the way to it below. */
+export function JsonText({
+  id,
+  text,
+  issue,
+  repaired,
+  onChange,
+  placeholder,
+  rows,
+  minHeight,
+  disabled,
+}: {
+  id: string;
+  text: string;
+  issue: JsonIssue | null;
+  repaired: JsonNode | null;
+  onChange: (text: string) => void;
+  placeholder: string;
+  rows?: number;
+  minHeight?: string;
+  disabled?: boolean;
+}) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const [jump, setJump] = useState(0);
-  const { mode, issue } = doc;
-  const place = mode === 'text' && issue && doc.text.trim() !== '' ? lineAndColumn(doc.text, issue.at) : null;
+  const place = issue && text.trim() !== '' ? lineAndColumn(text, issue.at) : null;
 
   function goToText() {
     const ta = input.current;
@@ -103,11 +131,37 @@ export function JsonField({ id, doc, disabled }: { id: string; doc: JsonDoc; dis
     ta.scrollTop = (place.line - 1) * lineHeight - ta.clientHeight / 3;
   }
 
+  return (
+    <>
+      <JsonEditor id={id} value={text} onChange={onChange} placeholder={placeholder} rows={rows} minHeight={minHeight} disabled={disabled} errorLine={place?.line ?? null} inputRef={input} />
+      {issue && place ? (
+        <div className="json-problem">
+          <span role="status">
+            Line {place.line}, column {place.column}: {issue.message}
+          </span>
+          <button type="button" className="btn btn-sm" onClick={goToText}>
+            Show me
+          </button>
+          {repaired ? (
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => onChange(treeToText(repaired))} disabled={disabled}>
+              Fix it for me
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function JsonField({ id, doc, disabled }: { id: string; doc: JsonDoc; disabled?: boolean }) {
+  const [jump, setJump] = useState(0);
+  const { mode, issue } = doc;
+
   // Switching to a mode where something is already wrong should not need a second click to find it.
   useEffect(() => setJump(0), [mode]);
 
-  const others = mode === 'visual' ? doc.problems.length - 1 : 0;
-  const where = mode === 'visual' ? doc.problems[0]?.where : undefined;
+  const others = doc.problems.length - 1;
+  const where = doc.problems[0]?.where;
 
   return (
     <>
@@ -118,7 +172,7 @@ export function JsonField({ id, doc, disabled }: { id: string; doc: JsonDoc; dis
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => doc.setText(treeToText(parseJson(doc.text).root!))}
+            onClick={() => doc.setText(formatJson(doc.text))}
             disabled={disabled || doc.problem !== null}
           >
             Format
@@ -151,32 +205,27 @@ export function JsonField({ id, doc, disabled }: { id: string; doc: JsonDoc; dis
           disabled={disabled}
         />
       ) : (
-        <JsonEditor
+        <JsonText
           id={id}
-          value={doc.text}
+          text={doc.text}
+          issue={issue}
+          repaired={doc.repaired}
           onChange={doc.setText}
           placeholder={'{\n  "sword": 120,\n  "shield": 80\n}'}
           disabled={disabled}
-          errorLine={place?.line ?? null}
-          inputRef={input}
         />
       )}
 
-      {issue && (mode === 'visual' || place) ? (
+      {issue && mode === 'visual' ? (
         <div className="json-problem">
           <span role="status">
-            {place ? `Line ${place.line}, column ${place.column}: ` : where ? `${where}: ` : ''}
+            {where ? `${where}: ` : ''}
             {issue.message}
             {others > 0 ? ` (and ${others} more)` : ''}
           </span>
-          <button type="button" className="btn btn-sm" onClick={() => (mode === 'text' ? goToText() : setJump((n) => n + 1))}>
+          <button type="button" className="btn btn-sm" onClick={() => setJump((n) => n + 1)}>
             Show me
           </button>
-          {doc.repaired ? (
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => doc.setText(treeToText(doc.repaired!))} disabled={disabled}>
-              Fix it for me
-            </button>
-          ) : null}
         </div>
       ) : null}
     </>
