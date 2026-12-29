@@ -227,8 +227,8 @@ function CreateKeyDialog({
   // config:write starts unticked: it changes what every live server reads, and most keys end up in
   // a game script. Tick it for the bot or tool that is meant to publish. relay:send too: the
   // webhook relay is optional, and a key that can post to any Discord webhook is opt-in.
-  // links:account and deliveries:create are for outside services, which get a key of their own.
-  const [scopes, setScopes] = useState<Scope[]>(ALL_SCOPES.filter((s) => !['config:write', 'relay:send', 'links:account', 'deliveries:create'].includes(s)));
+  // links:account, deliveries:create and codes:create are for outside services, which get a key of their own.
+  const [scopes, setScopes] = useState<Scope[]>(ALL_SCOPES.filter((s) => !['config:write', 'relay:send', 'links:account', 'deliveries:create', 'codes:create'].includes(s)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 

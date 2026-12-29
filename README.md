@@ -128,6 +128,8 @@ only act on members and roles ranked below you, and only grant permissions you h
 | `POST deliveries` · `POST deliveries/{id}/cancel` | Leave rewards for a player or a linked account; cancel them |
 | `GET deliveries` · `GET deliveries/{id}` | Search deliveries; the status of one |
 | `POST deliveries/pending` · `POST deliveries/confirm` | What up to 100 players have to receive; confirm it was given |
+| `POST codes` · `POST codes/batch` · `GET codes` · `GET codes/{id}` · `POST codes/{id}/cancel` · `DELETE codes/{id}` | One-time redeem codes: create one or up to 100, search, cancel, delete |
+| `POST codes/redeem` | Redeem the code a player typed; it becomes a delivery for them |
 | `GET relay/messages/{id}` | How a relayed message went (pending, sent, failed + reason) |
 
 **Webhook relay (optional).** Discord blocks and rate-limits many requests coming straight
@@ -171,8 +173,17 @@ back until it is confirmed: save its `deliveryId` in the same save as the reward
 already there. In the Roblox client, `api:processDeliveries(players, give)` fetches, calls `give` and
 confirms the ones it saved. A confirmation is accepted up to 10 minutes past the expiry.
 
+**Redeem codes.** A service creates a code (`codes:create`) with rewards in the format of the deliveries, and
+whoever types it first in the game gets them, once. Every code expires: `expiresInSeconds`, 30 days if omitted.
+Whoever has `codes:create` sees whole codes; `codes:read` alone sees their status and first characters. A deleted
+code leaves the lists and can no longer be redeemed. The panel's **Redeem codes** tab does all of it too. `POST codes/redeem` (`codes:redeem`) turns the code into a delivery for the player, so a
+server that dies before saving loses nothing: the game gives it and confirms it like any other, which needs
+`deliveries:confirm`. The same player redeeming again gets the same delivery. A player who types 10 codes
+that do not exist in 10 minutes has to wait. In the Roblox client: `api:redeemCode(player, code, give)`,
+after looking in the game's own codes.
+
 **Status.** `GET status` reports each feature (stock, serial, groups, rap, images, scripts,
-funnel, events, config, roblox, relay, links, deliveries) as `on`, `off` (a person turned it off in the panel's **Status**
+funnel, events, config, roblox, relay, links, deliveries, codes) as `on`, `off` (a person turned it off in the panel's **Status**
 tab, with an optional reason) or `down` (its check is failing). Any key of the game can read it,
 and it has its own rate-limit bucket. While a feature is off, its game routes answer
 `403 FEATURE_DISABLED`; the panel can still change its data. If the API is unreachable there is

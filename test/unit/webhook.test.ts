@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { describe, it, expect } from 'vitest';
-import { assertSafeWebhookUrl, buildPayload, describeAction, maskWebhookUrl } from '../../src/modules/panel/webhook';
+import { assertSafeWebhookUrl, buildPayload, channelOf, describeAction, maskWebhookUrl } from '../../src/modules/panel/webhook';
 import { AppError } from '../../src/core/errors/app-error';
 
 const reject = async (url: string): Promise<string> => {
@@ -66,6 +66,25 @@ describe('what reaches Discord', () => {
     expect(a!.text).toContain('main');
     expect(a!.text).toContain('stock:read');
     expect(a!.text).not.toMatch(/gk_/);
+  });
+
+  it('never shows a whole redeem code: whoever reads the channel could use it', () => {
+    const made = { code: 'K7M2-Q9XA-4TBW', codeHint: 'K7M2-****-****', status: 'active', expiresAt: '2027-01-28T12:00:00.000Z', replayed: false };
+    const at = '/v1/panel/games/:gameId/codes';
+    const body = { rewards: [{ type: 'currency', id: 'Cash', amount: 500 }], reason: 'Raffle' };
+    const all = [
+      describeAction({ method: 'POST', routeUrl: `${at}/batch`, params: {}, body, result: { items: [made] } })!,
+      describeAction({ method: 'POST', routeUrl: `${at}/batch`, params: {}, body, result: { items: [made, made] } })!,
+      describeAction({ method: 'POST', routeUrl: `${at}/:codeId/cancel`, params: { codeId: 'x' }, body: {}, result: made })!,
+      describeAction({ method: 'DELETE', routeUrl: `${at}/:codeId`, params: { codeId: 'x' }, body: undefined, result: made })!,
+    ];
+    expect(all.map((x) => x.title)).toEqual(['Redeem code created', 'Redeem codes created', 'Redeem code canceled', 'Redeem code deleted']);
+    for (const x of all) {
+      expect(JSON.stringify(x)).not.toContain('Q9XA');
+      expect(channelOf(x.category)).toBe('codes');
+    }
+    expect(JSON.stringify(all[0])).toContain('Cash ×500');
+    expect(describeAction({ method: 'POST', routeUrl: `${at}/batch`, params: {}, body, result: { items: [{ ...made, replayed: true }] } })).toBeNull();
   });
 
   it('describes the actions an operator actually cares about', () => {

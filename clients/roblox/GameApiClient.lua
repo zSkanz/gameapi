@@ -63,6 +63,9 @@
 --   -- rewards other services left for players: give, save, and they are confirmed
 --   api:processDeliveries(Players:GetPlayers(), function(player, delivery) return giveRewards(player, delivery) end)
 --
+--   -- a one-time code the player typed (after looking in your own codes); same callback
+--   const redeemed = api:redeemCode(player, typedCode, giveRewards)
+--
 --   -- public Roblox data HttpService cannot reach (stats, users, groups, badges, passes)
 --   const info = api:getGameInfo()
 
@@ -197,6 +200,9 @@ export type DeliveryOptions = {
 	source: string?,
 	expiresInSeconds: number?,
 }
+-- What came of a code. "given": saved and confirmed. "already_used": this player had already received
+-- it. "later": not saved now, processDeliveries brings it back.
+export type RedeemResult = { status: "given" | "already_used" | "later", delivery: Delivery }
 export type ConfirmResult = {
 	deliveryId: string,
 	result: "delivered" | "canceled" | "expired" | "waiting_for_link" | "not_found",
@@ -204,7 +210,7 @@ export type ConfirmResult = {
 }
 
 -- API status. on = working, off = turned off in the panel, down = failing (or the API is unreachable).
-export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "events" | "config" | "roblox" | "relay" | "links" | "deliveries"
+export type FeatureName = "stock" | "serial" | "groups" | "rap" | "images" | "scripts" | "funnel" | "events" | "config" | "roblox" | "relay" | "links" | "deliveries" | "codes"
 export type FeatureStatus = { state: "on" | "off" | "down", reason: string? }
 export type ApiStatus = { status: "ok" | "partial" | "down", features: { [string]: FeatureStatus }, checkedAt: string }
 
@@ -262,13 +268,17 @@ const CONFIG_DOWNLOAD_ROUNDS = 3 -- times one check may start over when the vers
 const STATUS_POLL_SECONDS = 60
 const STATUS_POLL_MIN_SECONDS = 15
 const STATUS_RECHECK_SECONDS = 5 -- one failed check is asked again this soon before anything is turned off
-const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "events", "config", "roblox", "relay", "links", "deliveries" }) :: any
+const FEATURES: { FeatureName } = table.freeze({ "stock", "serial", "groups", "rap", "images", "scripts", "funnel", "events", "config", "roblox", "relay", "links", "deliveries", "codes" }) :: any
 
 -- Server-side conditions worth retrying (with the SAME idempotency key).
 const RETRIABLE_CODES = table.freeze({
 	RATE_LIMITED = true,
 	SERVICE_UNAVAILABLE = true,
 })
+-- Asking again soon cannot help, and a player is waiting for the answer.
+const FINAL_CODES: { [string]: boolean } = table.freeze({
+	CODE_TOO_MANY_ATTEMPTS = true,
+}) :: any
 const RETRIABLE_STATUS = table.freeze({
 	[429] = true,
 	[502] = true,
@@ -295,6 +305,7 @@ export type GameApi = typeof(setmetatable(
 		_events: { queue: { QueuedEvent }, sending: boolean, failing: boolean, dropped: number },
 		_config: ConfigState,
 		_images: { [string]: { at: number, image: ImageData } },
+		_giving: { [string]: boolean }, -- deliveries in the hands of a `give` callback right now
 	},
 	GameApi
 ))
@@ -516,6 +527,7 @@ function GameApi.new(config: Config): GameApi
 		_platforms = {},
 		_events = { queue = {}, sending = false, failing = false, dropped = 0 },
 		_images = {},
+		_giving = {},
 		_config = {
 			loaded = false,
 			firstLoad = nil,
@@ -633,7 +645,7 @@ function GameApi._request(
 			or (err ~= nil and RETRIABLE_CODES[err.code])
 			-- A 200 whose body does not decode was cut short on the way. Asking again is safe for a read.
 			or (method == "GET" and response.StatusCode == 200 and envelope == nil)
-		if not retriable or attempt == attempts then
+		if not retriable or FINAL_CODES[lastError.code] or attempt == attempts then
 			break
 		end
 		backoff(self, attempt, response.Headers["retry-after"])
@@ -1132,6 +1144,22 @@ function GameApi.confirmDeliveries(self: GameApi, deliveryIds: { string }): { Co
 	return out
 end
 
+-- Runs `give` for one delivery. Never twice at the same time for the same one: a second run would
+-- find the reward in the player's data before it is saved, and confirm something that may be lost.
+function GameApi._give(self: GameApi, player: Player, delivery: Delivery, give: (player: Player, delivery: Delivery) -> boolean): boolean
+	const id = delivery.deliveryId
+	if self._giving[id] then
+		return false
+	end
+	self._giving[id] = true
+	const ok, result = pcall(give, player, delivery)
+	self._giving[id] = nil
+	if not ok then
+		warn(`GameApi: delivery {id} was not given: {if type(result) == "table" and result.message then result.message else result}`)
+	end
+	return ok and result == true
+end
+
 -- Fetch, hand over and confirm in one call. `give` runs once per delivery, one at a time, and
 -- returns true once the reward is SAVED; anything else (or an error) leaves it for the next call.
 -- Call it when a player's data loads and every minute or so. Returns how many were confirmed.
@@ -1146,11 +1174,8 @@ function GameApi.processDeliveries(self: GameApi, players: { Player }, give: (pl
 		if player == nil or player.Parent == nil then
 			continue -- left meanwhile
 		end
-		const ok, result = pcall(give, player, delivery)
-		if ok and result == true then
+		if self:_give(player, delivery, give) then
 			table.insert(given, delivery.deliveryId)
-		elseif not ok then
-			warn(`GameApi: delivery {delivery.deliveryId} was not given: {if type(result) == "table" and result.message then result.message else result}`)
 		end
 	end
 	if #given > 0 then
@@ -1182,6 +1207,47 @@ end
 -- Raises DELIVERY_ALREADY_DELIVERED or DELIVERY_EXPIRED when it is too late.
 function GameApi.cancelDelivery(self: GameApi, deliveryId: string, reason: string?): Delivery
 	return self:_request("POST", `/deliveries/{encodeKey(deliveryId)}/cancel`, { reason = reason })
+end
+
+-- ── Redeem codes ───────────────────────────────────────────────────────────────
+-- One-time codes that another service created (a bot, a giveaway, support...). In your codes screen,
+-- look in your own codes first and come here only when it is not one of them. `give` is the same
+-- callback as in processDeliveries. The key needs "codes:redeem" and "deliveries:confirm".
+--
+--   local function onCodeTyped(player, typed)
+--       const own = config:GetValue("redeemCodes")[string.lower(typed)] -- however you look yours up
+--       if own then return redeemOwnCode(player, own) end
+--
+--       const ok, result = pcall(api.redeemCode, api, player, typed, giveRewards)
+--       if ok then
+--           if result.status == "given" then return "Code redeemed!" end
+--           if result.status == "already_used" then return "You already used this code." end
+--           return "Code accepted! Your reward arrives in a moment."
+--       end
+--       const code = if type(result) == "table" then result.code else nil
+--       if code == "CODE_NOT_FOUND" then return "This code does not exist." end
+--       if code == "CODE_ALREADY_REDEEMED" then return "Someone already used this code." end
+--       if code == "CODE_EXPIRED" or code == "CODE_CANCELED" then return "This code is no longer valid." end
+--       if code == "CODE_TOO_MANY_ATTEMPTS" then return "Too many wrong codes. Try again in a few minutes." end
+--       return "Could not check the code now. Try again." -- the code is still good
+--   end
+--
+-- Run processDeliveries too (when a player's data loads and every minute or so): it brings back what
+-- a server redeemed and could not save.
+function GameApi.redeemCode(self: GameApi, player: Player, code: string, give: (player: Player, delivery: Delivery) -> boolean): RedeemResult
+	const delivery: Delivery = self:_request("POST", "/codes/redeem", { playerId = playerIdOf(player), code = code }).delivery
+	if delivery.status ~= "pending" then
+		return { status = "already_used", delivery = delivery }
+	end
+	if not self:_give(player, delivery, give) then
+		return { status = "later", delivery = delivery }
+	end
+	-- Saved, so the player has it. If this fails, the next processDeliveries confirms it.
+	const ok, err = pcall(self.confirmDeliveries, self, { delivery.deliveryId })
+	if not ok then
+		warn(`GameApi: delivery {delivery.deliveryId} not confirmed yet: {if type(err) == "table" and err.message then err.message else err}`)
+	end
+	return { status = "given", delivery = delivery }
 end
 
 -- ── Webhook relay ──────────────────────────────────────────────────────────────

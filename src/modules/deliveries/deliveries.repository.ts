@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { paginate, withTx } from '../../core/db/tx';
+import { paginate, withTx, type Queryable } from '../../core/db/tx';
 import { AppError, Errors } from '../../core/errors/app-error';
 import { fingerprint } from '../../core/idempotency/idempotency';
 import { PENDING_PER_PLAYER, type CreateDeliveryBody, type DeliveryStatus, type ListQuery, type Reward } from './deliveries.schemas';
@@ -68,6 +68,38 @@ export async function claimWaitingDeliveries(c: PoolClient, gameId: string, prov
   );
 }
 
+export interface NewDelivery {
+  gameId: string;
+  idempotencyKey: string;
+  hash: string;
+  playerId: string | null;
+  account: { provider: string; externalId: string } | undefined;
+  rewards: Reward[];
+  reason: string | null | undefined;
+  source: string | null | undefined;
+  by: string;
+  expiresInSeconds: number | undefined;
+}
+
+/** Null when the idempotency key was already used. */
+export async function insertDelivery(c: PoolClient, d: NewDelivery): Promise<Delivery | null> {
+  const r = await c.query(
+    `INSERT INTO player_delivery (delivery_id, game_id, idempotency_key, request_hash, player_id, provider, external_id, rewards, reason, source, created_by, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12))
+     ON CONFLICT (game_id, idempotency_key) DO NOTHING RETURNING ${COLS}`,
+    [
+      randomUUID(), d.gameId, d.idempotencyKey, d.hash, d.playerId, d.account?.provider ?? null, d.account?.externalId ?? null,
+      JSON.stringify(d.rewards), d.reason ?? null, d.source ?? null, d.by, d.expiresInSeconds ?? null,
+    ],
+  );
+  return r.rows[0] ? toDelivery(r.rows[0]) : null;
+}
+
+export async function findDelivery(db: Queryable, gameId: string, deliveryId: string): Promise<Delivery | null> {
+  const r = await db.query(`SELECT ${COLS} FROM player_delivery WHERE game_id = $1 AND delivery_id = $2`, [gameId, deliveryId]);
+  return r.rows[0] ? toDelivery(r.rows[0]) : null;
+}
+
 export class DeliveryRepository {
   constructor(private readonly pg: Pool) {}
 
@@ -81,16 +113,8 @@ export class DeliveryRepository {
         const link = await c.query(`SELECT player_id FROM account_link WHERE game_id = $1 AND provider = $2 AND external_id = $3 AND active`, [gameId, provider, externalId]);
         playerId = link.rows[0]?.player_id ?? null;
       }
-      const r = await c.query(
-        `INSERT INTO player_delivery (delivery_id, game_id, idempotency_key, request_hash, player_id, provider, external_id, rewards, reason, source, created_by, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12))
-         ON CONFLICT (game_id, idempotency_key) DO NOTHING RETURNING ${COLS}`,
-        [
-          randomUUID(), gameId, idempotencyKey, hash, playerId, body.account?.provider ?? null, body.account?.externalId ?? null,
-          JSON.stringify(body.rewards), body.reason ?? null, body.source ?? null, by, body.expiresInSeconds ?? null,
-        ],
-      );
-      if (r.rows[0]) return { ...toDelivery(r.rows[0]), replayed: false };
+      const created = await insertDelivery(c, { ...body, gameId, idempotencyKey, hash, playerId, account: body.account, reason: body.reason, source: body.source, by, expiresInSeconds: body.expiresInSeconds });
+      if (created) return { ...created, replayed: false };
       const existing = await c.query(`SELECT request_hash, ${COLS} FROM player_delivery WHERE game_id = $1 AND idempotency_key = $2`, [gameId, idempotencyKey]);
       if (existing.rows[0].request_hash !== hash) throw Errors.idempotencyKeyReused();
       return { ...toDelivery(existing.rows[0]), replayed: true };
@@ -98,9 +122,9 @@ export class DeliveryRepository {
   }
 
   async get(gameId: string, deliveryId: string): Promise<Delivery> {
-    const r = await this.pg.query(`SELECT ${COLS} FROM player_delivery WHERE game_id = $1 AND delivery_id = $2`, [gameId, deliveryId]);
-    if (!r.rows[0]) throw DeliveryErrors.notFound();
-    return toDelivery(r.rows[0]);
+    const delivery = await findDelivery(this.pg, gameId, deliveryId);
+    if (!delivery) throw DeliveryErrors.notFound();
+    return delivery;
   }
 
   async list(gameId: string, q: ListQuery): Promise<{ items: Delivery[]; total: number }> {

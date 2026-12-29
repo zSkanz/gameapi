@@ -49,6 +49,8 @@ export interface GameCapabilities {
   rapWrite: boolean;
   images: boolean;
   imagesWrite: boolean;
+  codes: boolean;
+  codesWrite: boolean;
   scripts: boolean;
   scriptsWrite: boolean;
   relay: boolean;
@@ -529,6 +531,12 @@ export const api = {
   updateImage: (gameId: string, code: string, body: { status?: ImageStatus; label?: string | null }) =>
     request<ImageInfo>('PATCH', `${img_(gameId, code)}`, { body }),
   deleteImage: (gameId: string, code: string) => request<{ deleted: true }>('DELETE', img_(gameId, code)),
+  listCodes: (gameId: string, query: { status?: CodeStatus; q?: string; sort: CodeSort; order: 'asc' | 'desc'; limit: number; offset: number }, signal?: AbortSignal) =>
+    request<Paged<RedeemCode>>('GET', `${game(gameId)}/codes`, { query, ...sig(signal) }),
+  createCodes: (gameId: string, body: { quantity: number; rewards: Reward[]; reason?: string; source: string; expiresInSeconds: number }, idempotencyKey: string) =>
+    request<{ items: RedeemCode[] }>('POST', `${game(gameId)}/codes/batch`, { body, idempotencyKey }),
+  cancelCode: (gameId: string, codeId: string) => request<RedeemCode>('POST', `${game(gameId)}/codes/${encodeURIComponent(codeId)}/cancel`, { body: {} }),
+  deleteCode: (gameId: string, codeId: string) => request<RedeemCode>('DELETE', `${game(gameId)}/codes/${encodeURIComponent(codeId)}`),
   imageSettings: (gameId: string, signal?: AbortSignal) => request<ImageSettings>('GET', `${game(gameId)}/images/settings`, sig(signal)),
   putImageSettings: (gameId: string, body: Partial<ImageSettings>) => request<ImageSettings>('PUT', `${game(gameId)}/images/settings`, { body }),
 };
@@ -608,6 +616,28 @@ export interface GroupLeaderboard {
   limit: number;
   offset: number;
   items: { rank: number; groupId: string; kind: string; name: string; tag: string | null; leaderId: string; memberCount: number; value: number }[];
+}
+
+export type CodeStatus = 'active' | 'redeemed' | 'canceled' | 'expired';
+export type CodeSort = 'code' | 'status' | 'rewards' | 'reason' | 'source' | 'created' | 'expires' | 'redeemedBy' | 'redeemed';
+/** A type, and any other fields the game understands. */
+export type Reward = { type: string } & Record<string, unknown>;
+export interface RedeemCode {
+  codeId: string;
+  /** null for people who may only read: codeHint is what they get. */
+  code: string | null;
+  codeHint: string;
+  status: CodeStatus;
+  rewards: Reward[];
+  reason: string | null;
+  source: string | null;
+  createdAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+  redeemedBy: string | null;
+  deliveryId: string | null;
+  canceledAt: string | null;
+  cancelReason: string | null;
 }
 
 export type ImageStatus = 'pending' | 'approved' | 'rejected';
@@ -723,7 +753,10 @@ export type Scope =
   | 'links:account'
   | 'deliveries:read'
   | 'deliveries:create'
-  | 'deliveries:confirm';
+  | 'deliveries:confirm'
+  | 'codes:read'
+  | 'codes:create'
+  | 'codes:redeem';
 
 /** Roblox's own documented caps — ours must match or we send requests that cannot succeed. */
 export const ROBLOX_TOPIC_MAX = 80;
@@ -956,6 +989,9 @@ export const ALL_SCOPES: Scope[] = [
   'deliveries:read',
   'deliveries:create',
   'deliveries:confirm',
+  'codes:read',
+  'codes:create',
+  'codes:redeem',
 ];
 
 export interface ApiKey {
@@ -1274,7 +1310,7 @@ export interface WebhookRoute {
   updatedAt: string;
 }
 
-export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'events' | 'config' | 'roblox' | 'relay' | 'links' | 'deliveries';
+export type GameFeature = 'stock' | 'serial' | 'groups' | 'rap' | 'images' | 'scripts' | 'funnel' | 'events' | 'config' | 'roblox' | 'relay' | 'links' | 'deliveries' | 'codes';
 /** on: working. off: turned off by a person. down: failing on its own. */
 export type FeatureState = 'on' | 'off' | 'down';
 export interface GameStatus {

@@ -29,6 +29,7 @@ import { configModule } from './modules/config';
 import { relayModule } from './modules/relay';
 import { linksModule } from './modules/links';
 import { deliveriesModule } from './modules/deliveries';
+import { codesModule } from './modules/codes';
 import { statusModule } from './modules/status';
 import { panelPlugin } from './modules/panel';
 
@@ -47,6 +48,7 @@ const MODULES: ResourceModule[] = [
   relayModule,
   linksModule,
   deliveriesModule,
+  codesModule,
   statusModule,
 ];
 

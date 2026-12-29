@@ -31,7 +31,7 @@ describe.skipIf(!DB_URL)('game status and feature switches (real Postgres + Redi
     const s = await call(app, 'GET', `${G}/status`, gameKey);
     expect(s.status).toBe(200);
     expect(s.body.data.status).toBe('ok');
-    expect(Object.keys(s.body.data.features)).toHaveLength(13);
+    expect(Object.keys(s.body.data.features)).toHaveLength(14);
     expect(s.body.data.features.stock).toEqual({ state: 'on', reason: null });
     expect((await call(app, 'GET', `${G}/status`)).status).toBe(401);
     expect((await call(app, 'GET', '/v1/games/other/status', gameKey)).status).toBe(404);
@@ -65,7 +65,7 @@ describe.skipIf(!DB_URL)('game status and feature switches (real Postgres + Redi
     const reads: Record<string, string> = {
       stock: '/stock', serial: '/serial', groups: '/groups', rap: '/rap', images: '/images', scripts: '/scripts',
       funnel: '/funnel', events: '/events', config: '/config', roblox: '/roblox/universes?ids=1', relay: '/relay/targets',
-      links: '/links/players/1', deliveries: '/deliveries',
+      links: '/links/players/1', deliveries: '/deliveries', codes: '/codes',
     };
     for (const [feature, path] of Object.entries(reads)) {
       await call(app, 'PUT', `${G}/status/${feature}`, { ...root, body: { enabled: false } });

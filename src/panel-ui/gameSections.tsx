@@ -14,6 +14,7 @@ import {
   ScrollText,
   Send,
   SlidersHorizontal,
+  Ticket,
   TrendingUp,
   UsersRound,
 } from 'lucide-react';
@@ -55,6 +56,7 @@ export function gameSections(g: Game): GameSectionGroup[] {
       items: [
         can.events && { to: 'events', label: 'Events', icon: <ScrollText size={size} /> },
         can.groups && { to: 'groups', label: 'Groups', icon: <UsersRound size={size} /> },
+        can.codes && { to: 'codes', label: 'Redeem codes', icon: <Ticket size={size} /> },
         can.images && { to: 'images', label: 'Images', icon: <Image size={size} /> },
         can.funnel && { to: 'funnels', label: 'Funnels', icon: <Filter size={size} />, count: g.funnels },
       ],

@@ -41,6 +41,7 @@ import {
 import { AuditLog } from './pages/AuditLog';
 import { GroupsTab } from './pages/GroupsTab';
 import { RapTab } from './pages/RapTab';
+import { CodesTab } from './pages/CodesTab';
 import { ImagesTab } from './pages/ImagesTab';
 import { ScriptsTab } from './pages/ScriptsTab';
 import '@fontsource-variable/inter';
@@ -119,6 +120,7 @@ function App() {
             <Route path="config" element={<ConfigTab />} />
             <Route path="groups" element={<GroupsTab />} />
             <Route path="rap" element={<RapTab />} />
+            <Route path="codes" element={<CodesTab />} />
             <Route path="images" element={<ImagesTab />} />
             <Route path="scripts" element={<ScriptsTab />} />
             <Route path="roblox" element={<RobloxTab />} />

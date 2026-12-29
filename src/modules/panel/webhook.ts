@@ -81,6 +81,7 @@ export const WEBHOOK_CHANNELS = [
   { channel: 'groups', label: 'Groups', description: 'Guilds and clans: members, roles, treasury, inventory.' },
   { channel: 'rap', label: 'RAP', description: 'Recorded sales and manual RAP corrections.' },
   { channel: 'images', label: 'Images', description: 'Image codes created, approved, rejected or deleted.' },
+  { channel: 'codes', label: 'Redeem codes', description: 'Redeem codes created, canceled or deleted in the panel.' },
   { channel: 'scripts', label: 'Scripts', description: 'Game scripts created, edited, turned on or off, or deleted.' },
   { channel: 'keys', label: 'API keys', description: 'Game and project keys created, edited or revoked.' },
   { channel: 'access', label: 'People and roles', description: 'People added or removed, role changes, project settings.' },
@@ -93,7 +94,7 @@ export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number]['channel'];
 export const WEBHOOK_CHANNEL_IDS = WEBHOOK_CHANNELS.map((c) => c.channel) as [WebhookChannel, ...WebhookChannel[]];
 
 const CHANNEL_OF: Record<string, WebhookChannel> = {
-  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', Scripts: 'scripts', 'Discord bot': 'config', 'API keys': 'keys', Access: 'access', Project: 'access',
+  Stock: 'stock', Serials: 'serial', Groups: 'groups', RAP: 'rap', Images: 'images', 'Redeem codes': 'codes', Scripts: 'scripts', 'Discord bot': 'config', 'API keys': 'keys', Access: 'access', Project: 'access',
   Config: 'config', Funnels: 'funnels', Roblox: 'roblox', 'Webhook relay': 'game', Status: 'game', Events: 'game',
 };
 export const channelOf = (category: string): WebhookChannel => CHANNEL_OF[category] ?? 'game';
@@ -435,6 +436,30 @@ export function describeAction(ctx: ActionContext): Described | null {
   }
   if (r.endsWith('/images/:code') && m === 'DELETE') {
     return D({ emoji: '🗑️', title: 'Image deleted', category: 'Images', tab: 'images', colour: COLOUR.danger, text: `deleted the image ${code(ctx.params.code)}; the code no longer works in game`, fields: [f('Code', code(ctx.params.code))] });
+  }
+
+  // ---- redeem codes ----
+  if (/\/codes(\/batch)?\/?$/.test(r) && m === 'POST') {
+    // Never a whole code: whoever reads the channel could redeem it.
+    const made = (Array.isArray(res.items) ? res.items : [res]).map(obj);
+    if (made[0]?.replayed === true) return null;
+    const rewards = (Array.isArray(b.rewards) ? b.rewards : []).map(obj).map((x) => `${line(x.name ?? x.id ?? x.type, 60)}${typeof x.amount === 'number' ? ` ×${n(x.amount)}` : ''}`);
+    const many = made.length > 1;
+    return D({
+      emoji: '🎟️', title: many ? 'Redeem codes created' : 'Redeem code created', category: 'Redeem codes', tab: 'codes', colour: COLOUR.create,
+      text: many ? `created ${n(made.length)} redeem codes` : `created the redeem code ${code(made[0]?.codeHint)}`,
+      fields: [
+        f('Rewards', rewards.slice(0, 10).join(', ') + (rewards.length > 10 ? ` +${rewards.length - 10}` : ''), false),
+        ...(typeof made[0]?.expiresAt === 'string' ? [f('Expires', `<t:${Math.floor(Date.parse(made[0].expiresAt) / 1000)}:R>`)] : []),
+        ...(b.reason ? [f('Reason', line(b.reason), false)] : []),
+      ],
+    });
+  }
+  if (r.endsWith('/codes/:codeId/cancel')) {
+    return D({ emoji: '⛔', title: 'Redeem code canceled', category: 'Redeem codes', tab: 'codes', colour: COLOUR.danger, text: `canceled the redeem code ${code(res.codeHint)}`, fields: [f('Code', code(res.codeHint)), ...(b.reason ? [f('Reason', line(b.reason), false)] : [])] });
+  }
+  if (r.endsWith('/codes/:codeId') && m === 'DELETE') {
+    return D({ emoji: '🗑️', title: 'Redeem code deleted', category: 'Redeem codes', tab: 'codes', colour: COLOUR.danger, text: `deleted the redeem code ${code(res.codeHint)}`, fields: [f('Code', code(res.codeHint)), f('Status', line(res.status))] });
   }
 
   // ---- feature switches ----

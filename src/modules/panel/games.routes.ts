@@ -43,6 +43,8 @@ function capabilities(p: Principal, projectId: string) {
     rapWrite: can(p, 'rap:write', projectId),
     images: can(p, 'images:read', projectId),
     imagesWrite: can(p, 'images:write', projectId),
+    codes: can(p, 'codes:read', projectId),
+    codesWrite: can(p, 'codes:create', projectId),
     scripts: can(p, 'scripts:read', projectId),
     scriptsWrite: can(p, 'scripts:write', projectId),
     relay: can(p, 'relay:read', projectId),

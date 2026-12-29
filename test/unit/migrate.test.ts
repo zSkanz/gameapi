@@ -39,6 +39,7 @@ describe('migrations', () => {
       'core/db/sql/033_drop_discord_bot.sql',
       'modules/links/sql/034_account_link.sql',
       'modules/deliveries/sql/035_player_delivery.sql',
+      'modules/codes/sql/036_redeem_code.sql',
     ]);
   });
 

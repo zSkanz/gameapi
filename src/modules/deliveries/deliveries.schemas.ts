@@ -30,20 +30,21 @@ const Account = z.strictObject({ provider: Provider, externalId: ExternalId });
 export const Reward = z.looseObject({ type: text('type', 64) });
 export type Reward = z.output<typeof Reward>;
 
+/** What is given, why and until when. Redeem codes take the same. */
+export const DeliveryTerms = {
+  rewards: z
+    .array(Reward)
+    .min(1)
+    .max(MAX_REWARDS)
+    .refine((r) => Buffer.byteLength(JSON.stringify(r)) <= MAX_REWARDS_BYTES, `rewards must fit in ${MAX_REWARDS_BYTES / 1024} KB of JSON`)
+    .refine(storable, 'rewards has text that cannot be stored (a NUL or a broken character)'),
+  reason: text('reason', 500).optional(),
+  source: text('source', 64).optional(),
+  expiresInSeconds: z.number().int().min(60).max(MAX_EXPIRES_SECONDS).optional(),
+};
+
 export const CreateDeliveryBody = z
-  .strictObject({
-    playerId: PlayerId.optional(),
-    account: Account.optional(),
-    rewards: z
-      .array(Reward)
-      .min(1)
-      .max(MAX_REWARDS)
-      .refine((r) => Buffer.byteLength(JSON.stringify(r)) <= MAX_REWARDS_BYTES, `rewards must fit in ${MAX_REWARDS_BYTES / 1024} KB of JSON`)
-      .refine(storable, 'rewards has text that cannot be stored (a NUL or a broken character)'),
-    reason: text('reason', 500).optional(),
-    source: text('source', 64).optional(),
-    expiresInSeconds: z.number().int().min(60).max(MAX_EXPIRES_SECONDS).optional(),
-  })
+  .strictObject({ playerId: PlayerId.optional(), account: Account.optional(), ...DeliveryTerms })
   .refine((b) => (b.playerId === undefined) !== (b.account === undefined), 'Send playerId or account, one of them.');
 export type CreateDeliveryBody = z.output<typeof CreateDeliveryBody>;
 

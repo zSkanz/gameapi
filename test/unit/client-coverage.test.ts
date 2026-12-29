@@ -115,6 +115,7 @@ describe('the Luau client and the server agree', () => {
       ['delivery cancel', 'POST', '/games/x/deliveries/x/cancel'],
       ['deliveries pending', 'POST', '/games/x/deliveries/pending'],
       ['deliveries confirm', 'POST', '/games/x/deliveries/confirm'],
+      ['code redeem', 'POST', '/games/x/codes/redeem'],
     ];
     // runScript passes the method through, so the scan above cannot see it: check it directly.
     expect(CLIENT).toContain('`/scripts/{encodeKey(scriptId)}/run{route}`');

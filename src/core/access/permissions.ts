@@ -42,6 +42,9 @@ export const PROJECT_PERMISSIONS = [
   'deliveries:read',
   'deliveries:create',
   'deliveries:confirm',
+  'codes:read',
+  'codes:create',
+  'codes:redeem',
 ] as const;
 
 /**
@@ -74,13 +77,16 @@ export const GAME_KEY_PERMISSIONS = [
   'deliveries:read',
   'deliveries:create',
   'deliveries:confirm',
+  'codes:read',
+  'codes:create',
+  'codes:redeem',
 ] as const;
 
 /**
  * Left out of a new key unless asked for: config:write changes what every live server reads, and
- * the other two are for outside services, not for the key that sits in a game script.
+ * the others are for outside services, not for the key that sits in a game script.
  */
-export const OPT_IN_KEY_PERMISSIONS: readonly string[] = ['config:write', 'links:account', 'deliveries:create'];
+export const OPT_IN_KEY_PERMISSIONS: readonly string[] = ['config:write', 'links:account', 'deliveries:create', 'codes:create'];
 
 /** Only meaningful in global roles (platform administration). */
 export const GLOBAL_ONLY_PERMISSIONS = ['projects:create', 'users:read', 'users:manage', 'global_roles:manage'] as const;
@@ -133,6 +139,9 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'deliveries:read': 'See deliveries and their status.',
   'deliveries:create': 'Leave rewards for players, and cancel them.',
   'deliveries:confirm': 'Fetch what players have to receive and confirm it was given (game servers).',
+  'codes:read': 'See redeem codes, their status and who redeemed them (never the whole code).',
+  'codes:create': 'Create redeem codes, and cancel them.',
+  'codes:redeem': 'Redeem the codes players type (game servers).',
   'projects:create': 'Create new projects.',
   'users:read': 'List and see every user.',
   'users:manage': 'Create, disable and reset users.',

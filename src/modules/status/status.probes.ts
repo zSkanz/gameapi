@@ -22,6 +22,7 @@ const TABLES: Record<Exclude<GameFeature, 'roblox'>, string> = {
   relay: 'relay_message',
   links: 'account_link',
   deliveries: 'player_delivery',
+  codes: 'redeem_code',
 };
 const STORED = Object.entries(TABLES) as [GameFeature, string][];
 
